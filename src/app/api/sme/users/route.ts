@@ -1,0 +1,91 @@
+import { NextResponse } from "next/server";
+import { requireApiUser } from "@/lib/auth/guards";
+import { smeInviteUser, smeRevokeInvitation, smeUpdateUser } from "@/lib/data/repository";
+import { DepartmentKey, RoleKey } from "@/types/domain";
+
+export async function POST(request: Request) {
+  const auth = await requireApiUser(["sme"]);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const body = (await request.json()) as {
+      email: string;
+      fullName: string;
+      roleKey: RoleKey;
+      departmentKey?: DepartmentKey | null;
+      clientId?: string | null;
+      clientIds?: string[];
+      provisionImmediately?: boolean;
+      initialPassword?: string;
+    };
+    if (!body.email?.trim() || !body.fullName?.trim() || !body.roleKey) {
+      return NextResponse.json(
+        { error: "Email, full name, and role are required." },
+        { status: 400 }
+      );
+    }
+
+    const result = await smeInviteUser(auth.user, {
+      email: body.email,
+      fullName: body.fullName,
+      roleKey: body.roleKey,
+      departmentKey: body.departmentKey ?? null,
+      clientId: body.clientId ?? null,
+      clientIds: body.clientIds ?? [],
+      provisionImmediately: Boolean(body.provisionImmediately),
+      initialPassword: body.initialPassword,
+    });
+    return NextResponse.json(result, { status: 201 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to invite user" },
+      { status: 400 }
+    );
+  }
+}
+
+export async function PATCH(request: Request) {
+  const auth = await requireApiUser(["sme"]);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const body = (await request.json()) as {
+      userId: string;
+      roleKey?: RoleKey;
+      departmentKey?: DepartmentKey | null;
+      isApproved?: boolean;
+      isActive?: boolean;
+      clientIds?: string[];
+    };
+    if (!body.userId) {
+      return NextResponse.json({ error: "User id is required" }, { status: 400 });
+    }
+    const profile = await smeUpdateUser(auth.user, body.userId, body);
+    return NextResponse.json({ profile });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to update user" },
+      { status: 400 }
+    );
+  }
+}
+
+export async function DELETE(request: Request) {
+  const auth = await requireApiUser(["sme"]);
+  if (!auth.ok) return auth.response;
+  const { searchParams } = new URL(request.url);
+  const invitationId = searchParams.get("invitationId");
+  if (!invitationId) {
+    return NextResponse.json({ error: "invitationId is required" }, { status: 400 });
+  }
+  try {
+    await smeRevokeInvitation(auth.user, invitationId);
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to revoke invitation" },
+      { status: 400 }
+    );
+  }
+}
+

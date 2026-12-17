@@ -1,0 +1,41 @@
+import { NextResponse } from "next/server";
+import { requireApiUser } from "@/lib/auth/guards";
+import { submitDeliverableVersion } from "@/lib/data/repository";
+
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireApiUser(["sme", "art_director", "team_member"]);
+  if (!auth.ok) return auth.response;
+  const { id } = await context.params;
+
+  try {
+    const body = (await request.json()) as {
+      deliverableId?: string | null;
+      title: string;
+      description?: string;
+      fileUrl?: string | null;
+      externalUrl?: string | null;
+      notes?: string;
+    };
+    if (!body.title?.trim() && !body.deliverableId) {
+      return NextResponse.json({ error: "Deliverable title is required" }, { status: 400 });
+    }
+    const deliverable = await submitDeliverableVersion(id, auth.user, {
+      deliverableId: body.deliverableId ?? null,
+      title: body.title ?? "",
+      description: body.description ?? "",
+      fileUrl: body.fileUrl ?? null,
+      externalUrl: body.externalUrl ?? null,
+      notes: body.notes ?? "",
+    });
+    return NextResponse.json({ deliverable }, { status: 201 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to submit deliverable" },
+      { status: 400 }
+    );
+  }
+}
+

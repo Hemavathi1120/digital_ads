@@ -1,0 +1,56 @@
+import crypto from "node:crypto";
+
+const FALLBACK_DEV_SECRET = "datai2i-dev-preview-hmac-key-2026";
+
+function getSecret(): string {
+  return process.env.DATAI2I_SESSION_SECRET || FALLBACK_DEV_SECRET;
+}
+
+export function hashPassword(password: string, salt?: string): string {
+  const usedSalt = salt || crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, usedSalt, 64).toString("hex");
+  return `${usedSalt}:${derived}`;
+}
+
+export function verifyPassword(password: string, storedHash: string): boolean {
+  const [salt, keyHex] = storedHash.split(":");
+  if (!salt || !keyHex) return false;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const keyBuf = Buffer.from(keyHex, "hex");
+  if (derived.length !== keyBuf.length) return false;
+  return crypto.timingSafeEqual(derived, keyBuf);
+}
+
+export interface PreviewSessionPayload {
+  userId: string;
+  email: string;
+  roleKey: string;
+  exp: number;
+}
+
+export function signSessionToken(payload: PreviewSessionPayload): string {
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = crypto.createHmac("sha256", getSecret()).update(encoded).digest("base64url");
+  return `${encoded}.${sig}`;
+}
+
+export function verifySessionToken(token: string | undefined | null): PreviewSessionPayload | null {
+  if (!token) return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  const expected = crypto.createHmac("sha256", getSecret()).update(encoded).digest("base64url");
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expected);
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as PreviewSessionPayload;
+    if (!parsed.userId || !parsed.exp || Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
