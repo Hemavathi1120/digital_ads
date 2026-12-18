@@ -9,12 +9,7 @@ export default async function ArtDirectorPage(context: {
   const { user } = await requirePortalUser(["art_director"]);
   const snapshot = await getWorkspaceSnapshot(user);
   const resolved = context.searchParams ? await context.searchParams : {};
-  const initialView =
-    resolved.view === "projects"
-      ? "projects"
-      : resolved.view === "users"
-      ? "users"
-      : "home";
+  const initialView = resolved.view === "users" ? "users" : "projects";
   return (
     <Suspense fallback={null}>
       <ArtDirectorProjectsClient initial={snapshot} initialView={initialView} />

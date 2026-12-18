@@ -628,7 +628,7 @@ export function RoleAssignmentClient({ initial }: { initial: WorkspaceSnapshot }
       initialNotifications={notifications}
       onRealtimeRefresh={refresh}
       backHref="/art-director"
-      backLabel="Home"
+      backLabel="Projects"
     >
       <RoleAssignmentGallery
         currentUser={currentUser}

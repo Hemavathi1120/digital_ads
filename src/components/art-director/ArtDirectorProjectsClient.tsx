@@ -13,7 +13,6 @@ import {
   Sparkles,
   Image as ImageIcon,
   FolderKanban,
-  Users,
   Briefcase,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
@@ -77,10 +76,10 @@ const FILTERS: Array<{ key: ProjectFilter; label: string }> = [
 
 export function ArtDirectorProjectsClient({
   initial,
-  initialView = "home",
+  initialView = "projects",
 }: {
   initial: WorkspaceSnapshot;
-  initialView?: "home" | "projects" | "users";
+  initialView?: "projects" | "users";
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -89,17 +88,17 @@ export function ArtDirectorProjectsClient({
   const { currentUser, mode, projects, clients, profiles, invitations, notifications } = snapshot;
 
   const viewParam = searchParams.get("view");
-  const activeView: "home" | "projects" | "users" =
-    viewParam === "projects"
-      ? "projects"
-      : viewParam === "users"
+  const activeView: "projects" | "users" =
+    viewParam === "users"
       ? "users"
+      : viewParam === "projects"
+      ? "projects"
       : searchParams.toString() === ""
-      ? "home"
+      ? "projects"
       : initialView;
 
-  function navigateView(next: "home" | "projects" | "users") {
-    const url = next === "home" ? "/art-director" : `/art-director?view=${next}`;
+  function navigateView(next: "projects" | "users") {
+    const url = next === "projects" ? "/art-director" : `/art-director?view=${next}`;
     router.push(url, { scroll: false });
   }
 
@@ -108,8 +107,8 @@ export function ArtDirectorProjectsClient({
 
   function selectClientTab(clientId: string | null) {
     const url = clientId
-      ? `/art-director?view=projects&client=${encodeURIComponent(clientId)}`
-      : "/art-director?view=projects";
+      ? `/art-director?client=${encodeURIComponent(clientId)}`
+      : "/art-director";
     router.push(url, { scroll: false });
   }
   const [filter, setFilter] = useState<ProjectFilter>("all");
@@ -425,95 +424,14 @@ export function ArtDirectorProjectsClient({
       onBack={
         activeView === "projects" && selectedClient
           ? () => selectClientTab(null)
-          : activeView !== "home"
-          ? () => navigateView("home")
+          : activeView === "users"
+          ? () => navigateView("projects")
           : undefined
       }
-      backLabel={activeView === "projects" && selectedClient ? "Clients" : "Home"}
+      backLabel={activeView === "projects" && selectedClient ? "Clients" : "Projects"}
     >
       <AnimatePresence mode="wait">
-        {activeView === "home" ? (
-          <motion.div
-            key="ad-home"
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.97 }}
-            transition={{ duration: 0.25 }}
-            className="flex flex-1 flex-col items-center justify-center py-6"
-          >
-            <div className="mb-8 text-center">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#592CE5]/25 bg-surface/80 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#3E346F] shadow-2xs backdrop-blur-md dark:border-[#EADFFF]/15 dark:bg-[#191427]/80 dark:text-[#EADFFF]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#D5FA73]" />
-                Art Director Studio
-              </span>
-              <h1 className="mt-3 font-heading text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
-                Choose a Workspace
-              </h1>
-              <p className="mt-1.5 text-xs text-muted-foreground sm:text-sm">
-                Manage client briefs, campaigns, reviews, and studio permissions.
-              </p>
-            </div>
-
-            <motion.div
-              variants={TILE_STAGGER_CONTAINER}
-              initial="hidden"
-              animate="show"
-              className="grid w-full max-w-xl grid-cols-1 gap-6 sm:grid-cols-2"
-            >
-              <motion.div variants={TILE_STAGGER_ITEM}>
-                <VerticalTile
-                  layoutId="living-ad-projects"
-                  onClick={() => navigateView("projects")}
-                  accent="indigo"
-                  backgroundImage="/images/tile-projects.jpg"
-                  ariaLabel="Open Projects Workspace"
-                  topRight={<Badge variant="indigo">{projects.length} Total</Badge>}
-                  visual={
-                    <div className="flex h-20 w-20 items-center justify-center rounded-3xl border border-[#592CE5]/40 bg-surface/80 text-[#592CE5] shadow-md backdrop-blur-md dark:bg-[#15121F]/70 dark:text-[#EADFFF]">
-                      <FolderKanban className="h-9 w-9" />
-                    </div>
-                  }
-                  footer={
-                    <div>
-                      <h2 className="font-heading text-xl font-bold text-foreground">
-                        Projects
-                      </h2>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        Briefs, live progress &amp; deliverable reviews
-                      </p>
-                    </div>
-                  }
-                />
-              </motion.div>
-
-              <motion.div variants={TILE_STAGGER_ITEM}>
-                <VerticalTile
-                  layoutId="living-ad-users"
-                  onClick={() => navigateView("users")}
-                  accent="lime"
-                  backgroundImage="/images/tile-roles.jpg"
-                  ariaLabel="Open Role Assignment"
-                  topRight={<Badge variant="lime">{profiles.length} Members</Badge>}
-                  visual={
-                    <div className="flex h-20 w-20 items-center justify-center rounded-3xl border border-[#D5FA73]/60 bg-surface/80 text-[#15121F] shadow-md backdrop-blur-md dark:bg-[#15121F]/70 dark:text-[#D5FA73]">
-                      <Users className="h-9 w-9" />
-                    </div>
-                  }
-                  footer={
-                    <div>
-                      <h2 className="font-heading text-xl font-bold text-foreground">
-                        Role Assignment
-                      </h2>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        Members, departments &amp; portal access
-                      </p>
-                    </div>
-                  }
-                />
-              </motion.div>
-            </motion.div>
-          </motion.div>
-        ) : activeView === "projects" ? (
+        {activeView === "projects" ? (
           <motion.div
             key="ad-projects"
             layoutId="living-ad-projects"
