@@ -24,12 +24,14 @@ import {
   Send,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Upload,
   UserCheck,
   UserMinus,
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { DeleteProjectDialog } from "@/components/projects/DeleteProjectDialog";
 import { PreferredTrackPicker } from "@/components/projects/PreferredTrackPicker";
 import { ProjectTunnel } from "@/components/tunnel/ProjectTunnel";
 import {
@@ -119,6 +121,7 @@ export function ProjectWorkspaceClient({
   const [busy, setBusy] = useState(false);
   const [claimConfirmed, setClaimConfirmed] = useState(false);
   const [approvalSuccessId, setApprovalSuccessId] = useState<string | null>(null);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
   const project = detail.project;
   const client = project.client;
@@ -624,6 +627,19 @@ export function ProjectWorkspaceClient({
               {isAD && isDraft && (
                 <Button size="sm" disabled={busy} onClick={() => void saveBrandDetails(true)}>
                   Publish Project
+                </Button>
+              )}
+              {isAD && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => setDeleteDialogOpen(true)}
+                  className="hover:border-rose-400/50 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
+                  title="Delete Project"
+                >
+                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                  Delete
                 </Button>
               )}
               {currentUser.roleKey === "team_member" &&
@@ -2105,6 +2121,14 @@ export function ProjectWorkspaceClient({
           )}
         </DialogContent>
       </Dialog>
+      <DeleteProjectDialog
+        project={deleteDialogOpen ? project : null}
+        onClose={() => setDeleteDialogOpen(false)}
+        onDeleted={() => {
+          router.replace(homeProjectsHref);
+          router.refresh();
+        }}
+      />
     </AppShell>
   );
 }

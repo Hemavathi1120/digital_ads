@@ -919,6 +919,35 @@ export function previewUpdateProject(
   return enrichProjects([project])[0];
 }
 
+export function previewDeleteProject(projectId: string, user: Profile) {
+  if (user.roleKey !== "art_director") {
+    throw new Error("Only an Art Director can delete projects");
+  }
+  const db = getPreviewDb();
+  const project = db.projects.find((p) => p.id === projectId);
+  if (!project) throw new Error("Project not found");
+
+  db.projects = db.projects.filter((p) => p.id !== projectId);
+  for (const child of db.projects) {
+    if (child.parentProjectId === projectId) child.parentProjectId = null;
+  }
+  db.projectDepartments = db.projectDepartments.filter((d) => d.projectId !== projectId);
+  db.workItems = db.workItems.filter((w) => w.projectId !== projectId);
+  db.tasks = db.tasks.filter((t) => t.projectId !== projectId);
+  db.assets = db.assets.filter((a) => a.projectId !== projectId);
+  db.prompts = db.prompts.filter((p) => p.projectId !== projectId);
+  db.deliverables = db.deliverables.filter((d) => d.projectId !== projectId);
+  db.comments = db.comments.filter((c) => c.projectId !== projectId);
+  db.reviews = db.reviews.filter((r) => r.projectId !== projectId);
+  db.approvals = db.approvals.filter((a) => a.projectId !== projectId);
+  db.reports = db.reports.filter((r) => r.projectId !== projectId);
+  db.notifications = db.notifications.filter((n) => n.projectId !== projectId);
+
+  pushActivity(user, "deleted_project", `Deleted project "${project.title}"`, null, project.clientId);
+  emitPreviewChange("project_deleted");
+  return { deletedId: project.id, clientId: project.clientId };
+}
+
 function syncPreviewPreferredDepartments(
   db: ReturnType<typeof getPreviewDb>,
   projectId: string,

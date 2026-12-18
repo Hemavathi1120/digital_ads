@@ -3,7 +3,7 @@
 import React from "react";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { CheckCircle2, Clock, FolderKanban, RotateCcw } from "lucide-react";
+import { CheckCircle2, Clock, FolderKanban, RotateCcw, Trash2 } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { PreferredTrackBadges } from "@/components/projects/PreferredTrackPicker";
@@ -14,9 +14,10 @@ import { EnrichedProject, PROJECT_STATUS_META } from "@/types/domain";
 interface ProjectTileCardProps {
   project: EnrichedProject;
   layoutPrefix?: string;
+  onDelete?: (project: EnrichedProject) => void;
 }
 
-export function ProjectTileCard({ project, layoutPrefix = "tile" }: ProjectTileCardProps) {
+export function ProjectTileCard({ project, layoutPrefix = "tile", onDelete }: ProjectTileCardProps) {
   const router = useRouter();
   const brandName = project.client?.businessName || project.title;
   const isDraft = project.publicationStatus === "draft";
@@ -63,6 +64,23 @@ export function ProjectTileCard({ project, layoutPrefix = "tile" }: ProjectTileC
         accent={accent}
         backgroundImage={bgImage}
         ariaLabel={`Open ${brandName} project`}
+        topLeft={
+          onDelete ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDelete(project);
+              }}
+              onKeyDown={(e) => e.stopPropagation()}
+              aria-label={`Delete ${brandName} project`}
+              title="Delete project"
+              className="flex h-7 w-7 items-center justify-center rounded-full border border-border/80 bg-surface/85 text-muted-foreground shadow-2xs backdrop-blur-md transition-colors hover:border-rose-400/60 hover:bg-rose-500/15 hover:text-rose-600 dark:bg-[#15121F]/80 dark:hover:text-rose-400"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          ) : undefined
+        }
         topRight={<Badge variant={badgeTone}>{statusLabel}</Badge>}
         visual={
           <div className="flex flex-col items-center justify-center gap-2">

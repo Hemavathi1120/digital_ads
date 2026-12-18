@@ -15,6 +15,7 @@ import {
   previewCreateRepeatCampaign,
   previewCreateReport,
   previewCreateTask,
+  previewDeleteProject,
   previewGetClientMemoryVault,
   previewGetProjectDetail,
   previewGetWorkspaceSnapshot,
@@ -56,6 +57,7 @@ import {
   sbCreateRepeatCampaign,
   sbCreateReport,
   sbCreateTask,
+  sbDeleteProject,
   sbMarkNotificationsRead,
   sbReviewDeliverable,
   sbSmeForwardToClient,
@@ -241,6 +243,13 @@ export async function updateProjectWorkflow(
     return sbUpdateProject(projectId, user, patch);
   }
   return previewUpdateProject(projectId, user, patch);
+}
+
+export async function deleteProjectRecord(projectId: string, user: Profile) {
+  if (isSupabaseConfigured()) {
+    return sbDeleteProject(projectId, user);
+  }
+  return previewDeleteProject(projectId, user);
 }
 
 export async function createClientRecord(

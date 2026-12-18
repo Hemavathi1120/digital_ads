@@ -37,6 +37,7 @@ interface VerticalTileProps {
   onClick?: () => void;
   className?: string;
   accent?: "indigo" | "lime" | "amber" | "neutral";
+  topLeft?: React.ReactNode;
   topRight?: React.ReactNode;
   visual: React.ReactNode;
   footer: React.ReactNode;
@@ -50,6 +51,7 @@ export function VerticalTile({
   onClick,
   className,
   accent = "indigo",
+  topLeft,
   topRight,
   visual,
   footer,
@@ -163,7 +165,13 @@ export function VerticalTile({
       />
 
       {/* Top corner indicator */}
-      <div className="relative z-10 flex min-h-6 items-center justify-end">
+      <div
+        className={cn(
+          "relative z-10 flex min-h-6 items-center",
+          topLeft ? "justify-between gap-2" : "justify-end"
+        )}
+      >
+        {topLeft}
         {topRight}
       </div>
 

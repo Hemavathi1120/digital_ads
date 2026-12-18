@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProjectTileCard } from "@/components/projects/ProjectTileCard";
+import { DeleteProjectDialog } from "@/components/projects/DeleteProjectDialog";
 import {
   PreferredTrackBadges,
   PreferredTrackPicker,
@@ -114,6 +115,7 @@ export function ArtDirectorProjectsClient({
   const [filter, setFilter] = useState<ProjectFilter>("all");
   const [search, setSearch] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
+  const [projectToDelete, setProjectToDelete] = useState<EnrichedProject | null>(null);
   const [createMode, setCreateMode] = useState<"new" | "repeat">("new");
   const [submitting, setSubmitting] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -726,7 +728,11 @@ export function ArtDirectorProjectsClient({
                 className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
               >
                 {filteredProjects.map((project) => (
-                  <ProjectTileCard key={project.id} project={project} />
+                  <ProjectTileCard
+                    key={project.id}
+                    project={project}
+                    onDelete={setProjectToDelete}
+                  />
                 ))}
               </motion.div>
             )}
@@ -1201,6 +1207,11 @@ export function ArtDirectorProjectsClient({
           )}
         </DialogContent>
       </Dialog>
+      <DeleteProjectDialog
+        project={projectToDelete}
+        onClose={() => setProjectToDelete(null)}
+        onDeleted={refresh}
+      />
     </AppShell>
   );
 }

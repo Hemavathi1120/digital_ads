@@ -615,6 +615,46 @@ export async function sbUpdateProject(
   return data;
 }
 
+export async function sbDeleteProject(projectId: string, user: Profile) {
+  if (user.roleKey !== "art_director") {
+    throw new Error("Only an Art Director can delete projects");
+  }
+  const supabase = createSupabaseAdminClient() ?? (await createSupabaseServerClient());
+  if (!supabase) throw new Error("Supabase not configured");
+
+  const { data: project, error: fetchErr } = await supabase
+    .from("projects")
+    .select("id, client_id, title")
+    .eq("id", projectId)
+    .maybeSingle();
+  throwIfSchemaOrError(fetchErr);
+  if (!project) throw new Error("Project not found");
+
+  const { data: assets } = await supabase
+    .from("assets")
+    .select("storage_path")
+    .eq("project_id", projectId);
+  const paths = (assets ?? [])
+    .map((a) => a.storage_path as string | null)
+    .filter((p): p is string => Boolean(p));
+
+  const { error: delErr } = await supabase.from("projects").delete().eq("id", projectId);
+  throwIfSchemaOrError(delErr);
+
+  if (paths.length > 0) {
+    await supabase.storage.from("project-assets").remove(paths).catch(() => {});
+  }
+
+  await logSupabaseActivity(
+    user,
+    "deleted_project",
+    `Deleted project "${project.title}"`,
+    null,
+    project.client_id
+  );
+  return { deletedId: project.id, clientId: project.client_id };
+}
+
 async function syncPreferredDepartments(
   supabase: NonNullable<ReturnType<typeof createSupabaseAdminClient>>,
   projectId: string,

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth/guards";
-import { getProjectDetail, updateProjectWorkflow } from "@/lib/data/repository";
+import { deleteProjectRecord, getProjectDetail, updateProjectWorkflow } from "@/lib/data/repository";
 import { ClientPublicationStatus, DepartmentKey, ProjectPriority, ProjectStatus } from "@/types/domain";
 
 export async function GET(
@@ -46,6 +46,25 @@ export async function PATCH(
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to update project" },
+      { status: 400 }
+    );
+  }
+}
+
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireApiUser(["art_director"]);
+  if (!auth.ok) return auth.response;
+  const { id } = await context.params;
+
+  try {
+    const result = await deleteProjectRecord(id, auth.user);
+    return NextResponse.json(result);
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to delete project" },
       { status: 400 }
     );
   }
