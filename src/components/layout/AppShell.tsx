@@ -128,6 +128,8 @@ export function AppShell({
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
   const homeHref = ROLE_META[user.roleKey]?.portalPath ?? "/art-director";
+  const utilityBtnClass =
+    "flex h-9 w-9 items-center justify-center rounded-full bg-transparent text-muted-foreground transition-all hover:bg-muted/75 hover:text-foreground cursor-pointer";
 
   return (
     <div className="relative flex min-h-screen flex-col overflow-x-hidden bg-background text-foreground">
@@ -151,20 +153,20 @@ export function AppShell({
       )}
 
       {/* Minimal Top Bar (Zero sidebars, zero drawers) */}
-      <header className="sticky top-0 z-30 border-b border-border/75 bg-surface/75 shadow-[0_1px_12px_-6px_rgba(21,18,31,0.08)] backdrop-blur-2xl dark:bg-[#141020]/75 dark:shadow-black/40">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-3">
-            <Link href={homeHref} className="focus:outline-none">
+      <header className="sticky top-0 z-30 border-b border-border/60 bg-surface/72 shadow-[0_4px_24px_-12px_rgba(21,18,31,0.12)] backdrop-blur-2xl dark:bg-[#130F1F]/78 dark:shadow-black/50">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-3.5">
+            <Link href={homeHref} className="transition-opacity hover:opacity-90 focus:outline-none">
               <DataI2ILogo />
             </Link>
 
             {(onBack || backHref) && (
-              <div className="pl-2 border-l border-border/70">
+              <div className="border-l border-border/60 pl-3">
                 {onBack ? (
                   <button
                     type="button"
                     onClick={onBack}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface/90 px-3 py-1.5 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-muted"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-muted/70 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted cursor-pointer"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" />
                     <span>{backLabel}</span>
@@ -172,7 +174,7 @@ export function AppShell({
                 ) : (
                   <Link
                     href={backHref!}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface/90 px-3 py-1.5 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-muted"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-muted/70 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" />
                     <span>{backLabel}</span>
@@ -182,99 +184,110 @@ export function AppShell({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            {/* Compact Search Toggle */}
-            <button
-              type="button"
-              onClick={() => setSearchOpen((v) => !v)}
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-border/90 bg-surface/90 text-muted-foreground shadow-2xs transition-all hover:border-[#592CE5]/35 hover:bg-muted hover:text-foreground"
-              aria-label="Search workspace"
-              title="Search"
-            >
-              <Search className="h-4 w-4" />
-            </button>
-
-            {/* Notifications */}
-            <div className="relative">
+          <div className="flex items-center gap-1.5">
+            {/* Borderless Utility Icon Cluster */}
+            <div className="flex items-center gap-0.5 pr-1.5">
+              {/* Compact Search Toggle */}
               <button
                 type="button"
-                onClick={() => setNotifOpen((v) => !v)}
-                className="relative flex h-9 w-9 items-center justify-center rounded-full border border-border/90 bg-surface/90 text-muted-foreground shadow-2xs transition-all hover:border-[#592CE5]/35 hover:bg-muted hover:text-foreground"
-                aria-label="Notifications"
+                onClick={() => setSearchOpen((v) => !v)}
+                className={cn(utilityBtnClass, searchOpen && "bg-muted text-foreground")}
+                aria-label="Search workspace"
+                title="Search"
               >
-                <Bell className="h-4 w-4" />
-                {unreadCount > 0 && (
-                  <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#592CE5] px-1 text-[10px] font-bold text-white">
-                    {unreadCount}
-                  </span>
-                )}
+                <Search className="h-4 w-4" />
               </button>
 
-              {notifOpen && (
-                <div className="absolute right-0 top-11 z-50 w-80 rounded-2xl border border-border bg-surface/95 p-3 shadow-xl backdrop-blur-xl sm:w-96">
-                  <div className="mb-2 flex items-center justify-between px-1">
-                    <span className="text-xs font-semibold">Notifications</span>
-                    {unreadCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={markAllRead}
-                        className="text-[11px] font-medium text-primary hover:underline"
-                      >
-                        Mark all read
-                      </button>
-                    )}
+              {/* Notifications */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setNotifOpen((v) => !v)}
+                  className={cn(
+                    utilityBtnClass,
+                    "relative",
+                    notifOpen && "bg-muted text-foreground"
+                  )}
+                  aria-label="Notifications"
+                  title="Notifications"
+                >
+                  <Bell className="h-4 w-4" />
+                  {unreadCount > 0 && (
+                    <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#592CE5] px-1 text-[10px] font-bold text-white shadow-xs">
+                      {unreadCount}
+                    </span>
+                  )}
+                </button>
+
+                {notifOpen && (
+                  <div className="absolute right-0 top-11 z-50 w-80 rounded-2xl border border-border/90 bg-surface/95 p-3 shadow-xl shadow-[#3E346F]/10 backdrop-blur-2xl sm:w-96 dark:bg-[#191427]/95 dark:shadow-black/50">
+                    <div className="mb-2 flex items-center justify-between px-1">
+                      <span className="text-xs font-semibold">Notifications</span>
+                      {unreadCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={markAllRead}
+                          className="text-[11px] font-medium text-primary hover:underline"
+                        >
+                          Mark all read
+                        </button>
+                      )}
+                    </div>
+                    <div className="max-h-80 space-y-1.5 overflow-y-auto">
+                      {notifications.length === 0 ? (
+                        <p className="p-3 text-center text-xs text-muted-foreground">
+                          All caught up.
+                        </p>
+                      ) : (
+                        notifications.slice(0, 12).map((n) => {
+                          const safeLink =
+                            !n.link ||
+                            n.link.startsWith("/sme") ||
+                            n.link.startsWith("/client") ||
+                            n.link.startsWith("/vault")
+                              ? homeHref
+                              : n.link;
+                          return (
+                            <Link
+                              key={n.id}
+                              href={safeLink}
+                              onClick={() => setNotifOpen(false)}
+                              className={cn(
+                                "block rounded-xl border p-2.5 text-xs transition-colors hover:bg-muted",
+                                n.isRead
+                                  ? "border-transparent opacity-75"
+                                  : "border-primary/20 bg-[#EADFFF]/35 dark:bg-[#3E346F]/25"
+                              )}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-foreground">{n.title}</span>
+                                <span className="text-[10px] text-muted-foreground">
+                                  {formatRelativeTime(n.createdAt)}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 text-[11px] text-muted-foreground">{n.message}</p>
+                            </Link>
+                          );
+                        })
+                      )}
+                    </div>
                   </div>
-                  <div className="max-h-80 space-y-1.5 overflow-y-auto">
-                    {notifications.length === 0 ? (
-                      <p className="p-3 text-center text-xs text-muted-foreground">
-                        All caught up.
-                      </p>
-                    ) : (
-                      notifications.slice(0, 12).map((n) => {
-                        const safeLink =
-                          !n.link ||
-                          n.link.startsWith("/sme") ||
-                          n.link.startsWith("/client") ||
-                          n.link.startsWith("/vault")
-                            ? homeHref
-                            : n.link;
-                        return (
-                          <Link
-                            key={n.id}
-                            href={safeLink}
-                            onClick={() => setNotifOpen(false)}
-                            className={cn(
-                              "block rounded-xl border p-2.5 text-xs transition-colors hover:bg-muted",
-                              n.isRead
-                                ? "border-transparent opacity-75"
-                                : "border-primary/20 bg-[#EADFFF]/35 dark:bg-[#3E346F]/25"
-                            )}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold text-foreground">{n.title}</span>
-                              <span className="text-[10px] text-muted-foreground">
-                                {formatRelativeTime(n.createdAt)}
-                              </span>
-                            </div>
-                            <p className="mt-0.5 text-[11px] text-muted-foreground">{n.message}</p>
-                          </Link>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-              )}
+                )}
+              </div>
+
+              {/* Theme toggle */}
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className={utilityBtnClass}
+                aria-label="Toggle theme"
+                title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              >
+                {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              </button>
             </div>
 
-            {/* Theme toggle */}
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-border/90 bg-surface/90 text-muted-foreground shadow-2xs transition-all hover:border-[#592CE5]/35 hover:bg-muted hover:text-foreground"
-              aria-label="Toggle theme"
-            >
-              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
+            <div className="h-5 w-px bg-border/60" aria-hidden />
 
             {user.roleKey === "art_director" ? (
               /* Art Director Segmented Menu Button (Role Assign + Sign out popup) */
