@@ -445,9 +445,9 @@ export function ArtDirectorProjectsClient({
             key="ad-projects"
             layoutId="living-ad-projects"
             transition={LIVING_SPRING}
-            className="space-y-7"
+            className="space-y-6"
           >
-            {/* Full Hero Create Project Tile (visible for every filter & search selection) */}
+            {/* Full Hero Create Project Tile */}
             <motion.section
               whileHover={{ y: -2 }}
               transition={{ duration: 0.22 }}
@@ -466,7 +466,7 @@ export function ArtDirectorProjectsClient({
                 className="pointer-events-none absolute inset-0 bg-gradient-to-r from-surface/95 via-surface/85 to-surface/65 dark:from-[#15121F]/95 dark:via-[#15121F]/85 dark:to-[#15121F]/60"
               />
 
-              <div className="relative z-10 p-6 sm:p-8 space-y-6">
+              <div className="relative z-10 p-6 sm:p-7">
                 <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
                   <div className="flex items-start gap-4">
                     {selectedClient?.logoUrl ? (
@@ -571,39 +571,39 @@ export function ArtDirectorProjectsClient({
                     )}
                   </div>
                 </div>
-
-                {/* Integrated Filter & Search Dock */}
-                <div className="flex flex-col gap-3 border-t border-border/60 pt-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {FILTERS.map((f) => (
-                      <button
-                        key={f.key}
-                        type="button"
-                        onClick={() => setFilter(f.key)}
-                        className={cn(
-                          "rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
-                          filter === f.key
-                            ? "border-[#3E346F] bg-[#3E346F] text-white shadow-2xs"
-                            : "border-border bg-surface/75 text-muted-foreground hover:bg-muted hover:text-foreground"
-                        )}
-                      >
-                        {f.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="relative w-full sm:w-64">
-                    <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-                    <Input
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      placeholder={selectedClient ? "Search project or owner..." : "Search client or project..."}
-                      className="h-9 rounded-full bg-surface/85 pl-9"
-                    />
-                  </div>
-                </div>
               </div>
             </motion.section>
+
+            {/* Standalone Filter & Search Bar (separate from Hero Header) */}
+            <div className="flex flex-col gap-3 rounded-2xl border border-border/80 bg-surface/85 p-3 shadow-xs backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between dark:bg-[#191427]/85">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {FILTERS.map((f) => (
+                  <button
+                    key={f.key}
+                    type="button"
+                    onClick={() => setFilter(f.key)}
+                    className={cn(
+                      "rounded-full border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                      filter === f.key
+                        ? "border-[#3E346F] bg-[#3E346F] text-white shadow-2xs"
+                        : "border-border/80 bg-surface/75 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    )}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+                <Input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder={selectedClient ? "Search project or owner..." : "Search client or project..."}
+                  className="h-9 rounded-full bg-surface/90 pl-9"
+                />
+              </div>
+            </div>
 
             {/* Pattern: Clients Grid -> Click Client -> Static Business Details + Client's Projects Grid */}
             {selectedClient && (
