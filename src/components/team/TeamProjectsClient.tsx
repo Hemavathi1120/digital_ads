@@ -13,6 +13,49 @@ import { cn } from "@/lib/utils";
 import { WorkspaceSnapshot } from "@/types/domain";
 
 type TeamTabMode = "all" | "my";
+type TeamStatusFilter =
+  | "all"
+  | "available"
+  | "in_progress"
+  | "under_review"
+  | "revision_required"
+  | "completed";
+
+const TEAM_STATUS_FILTERS: Array<{
+  key: TeamStatusFilter;
+  label: string;
+  match: (p: WorkspaceSnapshot["projects"][number]) => boolean;
+}> = [
+  { key: "all", label: "All Statuses", match: () => true },
+  {
+    key: "available",
+    label: "Available",
+    match: (p) => !p.ownerId && p.status === "available",
+  },
+  {
+    key: "in_progress",
+    label: "In Progress",
+    match: (p) => p.status === "claimed" || p.status === "in_progress",
+  },
+  {
+    key: "under_review",
+    label: "Under Review",
+    match: (p) =>
+      p.status === "submitted" ||
+      p.status === "art_director_review" ||
+      p.status === "internally_approved",
+  },
+  {
+    key: "revision_required",
+    label: "Revision Required",
+    match: (p) => p.status === "revision_required",
+  },
+  {
+    key: "completed",
+    label: "Completed",
+    match: (p) => p.status === "completed",
+  },
+];
 
 export function TeamProjectsClient({
   initial,
@@ -41,6 +84,7 @@ export function TeamProjectsClient({
     router.push(url, { scroll: false });
   }
 
+  const [statusFilter, setStatusFilter] = useState<TeamStatusFilter>("all");
   const [search, setSearch] = useState("");
 
   const myProjects = useMemo(
@@ -55,14 +99,17 @@ export function TeamProjectsClient({
 
   const displayedProjects = useMemo(() => {
     const source = activeTab === "my" ? myProjects : projects;
+    const statusMatcher =
+      TEAM_STATUS_FILTERS.find((f) => f.key === statusFilter)?.match ?? (() => true);
     const q = search.trim().toLowerCase();
-    if (!q) return source;
     return source.filter((p) => {
+      if (!statusMatcher(p)) return false;
+      if (!q) return true;
       const brand = (p.client?.businessName || p.title).toLowerCase();
       const owner = (p.owner?.fullName || "").toLowerCase();
       return brand.includes(q) || owner.includes(q) || p.title.toLowerCase().includes(q);
     });
-  }, [activeTab, myProjects, projects, search]);
+  }, [activeTab, myProjects, projects, search, statusFilter]);
 
   const isMyTab = activeTab === "my";
 
@@ -115,12 +162,22 @@ export function TeamProjectsClient({
                   </p>
                 </div>
               </div>
+
+              <div className="relative w-full lg:w-72">
+                <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-muted-foreground" />
+                <Input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search brand or owner..."
+                  className="h-10 rounded-full border-border/80 bg-surface/90 pl-10 shadow-sm backdrop-blur-md"
+                />
+              </div>
             </div>
           </div>
         </motion.section>
 
-        {/* Standalone Segment Bars (All Projects & My Projects) + Search */}
-        <div className="flex flex-col gap-3 rounded-2xl border border-border/80 bg-surface/85 p-3 shadow-xs backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between dark:bg-[#191427]/85">
+        {/* Standalone Header Bar with All Projects / My Projects + Status Detailings */}
+        <div className="flex flex-col gap-3 rounded-2xl border border-border/80 bg-surface/85 p-3 shadow-xs backdrop-blur-xl lg:flex-row lg:items-center lg:justify-between dark:bg-[#191427]/85">
           <div className="flex flex-wrap items-center gap-2">
             {(
               [
@@ -144,14 +201,22 @@ export function TeamProjectsClient({
             ))}
           </div>
 
-          <div className="relative w-full sm:w-64">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search brand or owner..."
-              className="h-9 rounded-full bg-surface/90 pl-9"
-            />
+          <div className="flex flex-wrap items-center gap-1.5">
+            {TEAM_STATUS_FILTERS.map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                onClick={() => setStatusFilter(f.key)}
+                className={cn(
+                  "rounded-full border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                  statusFilter === f.key
+                    ? "border-[#592CE5]/40 bg-[#EADFFF] text-[#3E346F] dark:border-[#EADFFF]/25 dark:bg-[#3E346F]/60 dark:text-[#EADFFF]"
+                    : "border-border/80 bg-surface/75 text-muted-foreground hover:bg-muted hover:text-foreground"
+                )}
+              >
+                {f.label}
+              </button>
+            ))}
           </div>
         </div>
 
