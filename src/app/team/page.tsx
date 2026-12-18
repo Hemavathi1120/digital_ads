@@ -4,20 +4,16 @@ import { getWorkspaceSnapshot } from "@/lib/data/repository";
 import { TeamProjectsClient } from "@/components/team/TeamProjectsClient";
 
 export default async function TeamPage(context: {
-  searchParams?: Promise<{ view?: string }>;
+  searchParams?: Promise<{ view?: string; tab?: string }>;
 }) {
   const { user } = await requirePortalUser(["team_member"]);
   const snapshot = await getWorkspaceSnapshot(user);
   const resolved = context.searchParams ? await context.searchParams : {};
-  const initialView =
-    resolved.view === "assigned"
-      ? "assigned"
-      : resolved.view === "all" || resolved.view === "projects"
-      ? "all"
-      : "home";
+  const initialTab =
+    resolved.tab === "my" || resolved.view === "assigned" ? "my" : "all";
   return (
     <Suspense fallback={null}>
-      <TeamProjectsClient initial={snapshot} initialView={initialView} />
+      <TeamProjectsClient initial={snapshot} initialTab={initialTab} />
     </Suspense>
   );
 }
