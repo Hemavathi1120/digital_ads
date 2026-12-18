@@ -913,6 +913,46 @@ export async function sbUpdateClient(
   return data;
 }
 
+export async function sbDeleteClient(clientId: string, user: Profile) {
+  if (user.roleKey !== "art_director") {
+    throw new Error("Only an Art Director can delete clients");
+  }
+  const supabase = createSupabaseAdminClient() ?? (await createSupabaseServerClient());
+  if (!supabase) throw new Error("Supabase not configured");
+
+  const { data: client, error: fetchErr } = await supabase
+    .from("clients")
+    .select("id, business_name")
+    .eq("id", clientId)
+    .maybeSingle();
+  throwIfSchemaOrError(fetchErr);
+  if (!client) throw new Error("Client not found");
+
+  const { data: assets } = await supabase
+    .from("assets")
+    .select("storage_path")
+    .eq("client_id", clientId);
+  const paths = (assets ?? [])
+    .map((a) => a.storage_path as string | null)
+    .filter((p): p is string => Boolean(p));
+
+  const { error: delErr } = await supabase.from("clients").delete().eq("id", clientId);
+  throwIfSchemaOrError(delErr);
+
+  if (paths.length > 0) {
+    await supabase.storage.from("project-assets").remove(paths).catch(() => {});
+  }
+
+  await logSupabaseActivity(
+    user,
+    "deleted_client",
+    `Deleted client "${client.business_name}" and all linked campaigns`,
+    null,
+    null
+  );
+  return { deletedId: client.id, businessName: client.business_name };
+}
+
 export async function sbCreateProject(
   user: Profile,
   input: {

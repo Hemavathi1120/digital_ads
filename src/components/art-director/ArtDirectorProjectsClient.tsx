@@ -14,10 +14,15 @@ import {
   Image as ImageIcon,
   FolderKanban,
   Briefcase,
+  Trash2,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProjectTileCard } from "@/components/projects/ProjectTileCard";
-import { DeleteProjectDialog } from "@/components/projects/DeleteProjectDialog";
+import {
+  DeleteClientDialog,
+  DeleteProjectDialog,
+  TileDeleteButton,
+} from "@/components/projects/DeleteProjectDialog";
 import {
   PreferredTrackBadges,
   PreferredTrackPicker,
@@ -50,6 +55,7 @@ import {
   ClientFileRef,
   ClientPublicationStatus,
   DepartmentKey,
+  EnrichedClient,
   EnrichedProject,
   ProjectPriority,
   PromptRecord,
@@ -116,6 +122,7 @@ export function ArtDirectorProjectsClient({
   const [search, setSearch] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [projectToDelete, setProjectToDelete] = useState<EnrichedProject | null>(null);
+  const [clientToDelete, setClientToDelete] = useState<EnrichedClient | null>(null);
   const [createMode, setCreateMode] = useState<"new" | "repeat">("new");
   const [submitting, setSubmitting] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -507,19 +514,32 @@ export function ArtDirectorProjectsClient({
 
                   <div className="flex flex-wrap items-center gap-3">
                     {selectedClient ? (
-                      <Button
-                        type="button"
-                        size="lg"
-                        onClick={() => {
-                          setCreateMode("repeat");
-                          setModalOpen(true);
-                          void handleSelectRepeatClient(selectedClient.id);
-                        }}
-                        className="rounded-full px-6 shadow-md shadow-[#3E346F]/20"
-                      >
-                        <Plus className="mr-2 h-4 w-4" />
-                        New Campaign for {selectedClient.businessName}
-                      </Button>
+                      <>
+                        <Button
+                          type="button"
+                          size="lg"
+                          onClick={() => {
+                            setCreateMode("repeat");
+                            setModalOpen(true);
+                            void handleSelectRepeatClient(selectedClient.id);
+                          }}
+                          className="rounded-full px-6 shadow-md shadow-[#3E346F]/20"
+                        >
+                          <Plus className="mr-2 h-4 w-4" />
+                          New Campaign for {selectedClient.businessName}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="lg"
+                          variant="outline"
+                          onClick={() => setClientToDelete(selectedClient)}
+                          className="rounded-full px-4 hover:border-rose-400/50 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
+                          title={`Delete ${selectedClient.businessName}`}
+                        >
+                          <Trash2 className="mr-1.5 h-4 w-4" />
+                          Delete Client
+                        </Button>
+                      </>
                     ) : (
                       <>
                         <Button
@@ -670,6 +690,12 @@ export function ArtDirectorProjectsClient({
                           accent={accent}
                           backgroundImage={c.logoUrl || "/images/tile-brand.jpg"}
                           ariaLabel={`Open ${c.businessName} projects`}
+                          topLeft={
+                            <TileDeleteButton
+                              ariaLabel={`Delete ${c.businessName} client`}
+                              onClick={() => setClientToDelete(c)}
+                            />
+                          }
                           topRight={
                             <Badge variant={accent === "lime" ? "lime" : accent === "amber" ? "amber" : "indigo"}>
                               {clientProjs.length} {clientProjs.length === 1 ? "Project" : "Projects"}
@@ -1211,6 +1237,22 @@ export function ArtDirectorProjectsClient({
         project={projectToDelete}
         onClose={() => setProjectToDelete(null)}
         onDeleted={refresh}
+      />
+      <DeleteClientDialog
+        client={clientToDelete}
+        projectCount={
+          clientToDelete
+            ? projects.filter((p) => p.clientId === clientToDelete.id).length
+            : 0
+        }
+        onClose={() => setClientToDelete(null)}
+        onDeleted={async () => {
+          const deletedId = clientToDelete?.id;
+          if (deletedId && selectedClient?.id === deletedId) {
+            selectClientTab(null);
+          }
+          await refresh();
+        }}
       />
     </AppShell>
   );

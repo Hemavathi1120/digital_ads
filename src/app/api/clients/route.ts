@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth/guards";
-import { createClientRecord, updateClientRecord } from "@/lib/data/repository";
+import { createClientRecord, deleteClientRecord, updateClientRecord } from "@/lib/data/repository";
 import { ClientFileRef, ClientPublicationStatus, DepartmentKey, ProjectPriority } from "@/types/domain";
 
 export async function POST(request: Request) {
@@ -76,6 +76,29 @@ export async function PATCH(request: Request) {
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to update client" },
+      { status: 400 }
+    );
+  }
+}
+
+export async function DELETE(request: Request) {
+  const auth = await requireApiUser(["art_director"]);
+  if (!auth.ok) return auth.response;
+  try {
+    const url = new URL(request.url);
+    let id = url.searchParams.get("id");
+    if (!id) {
+      const body = (await request.json().catch(() => ({}))) as { id?: string };
+      id = body.id ?? null;
+    }
+    if (!id) {
+      return NextResponse.json({ error: "Client id is required" }, { status: 400 });
+    }
+    const result = await deleteClientRecord(id, auth.user);
+    return NextResponse.json(result);
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to delete client" },
       { status: 400 }
     );
   }

@@ -919,6 +919,27 @@ export function previewUpdateProject(
   return enrichProjects([project])[0];
 }
 
+function cascadeDeletePreviewProjects(db: ReturnType<typeof getPreviewDb>, projectIds: Set<string>) {
+  if (projectIds.size === 0) return;
+  db.projects = db.projects.filter((p) => !projectIds.has(p.id));
+  for (const child of db.projects) {
+    if (child.parentProjectId && projectIds.has(child.parentProjectId)) {
+      child.parentProjectId = null;
+    }
+  }
+  db.projectDepartments = db.projectDepartments.filter((d) => !projectIds.has(d.projectId));
+  db.workItems = db.workItems.filter((w) => !projectIds.has(w.projectId));
+  db.tasks = db.tasks.filter((t) => !projectIds.has(t.projectId));
+  db.assets = db.assets.filter((a) => !projectIds.has(a.projectId));
+  db.prompts = db.prompts.filter((p) => !projectIds.has(p.projectId));
+  db.deliverables = db.deliverables.filter((d) => !projectIds.has(d.projectId));
+  db.comments = db.comments.filter((c) => !projectIds.has(c.projectId));
+  db.reviews = db.reviews.filter((r) => !projectIds.has(r.projectId));
+  db.approvals = db.approvals.filter((a) => !projectIds.has(a.projectId));
+  db.reports = db.reports.filter((r) => !projectIds.has(r.projectId));
+  db.notifications = db.notifications.filter((n) => !n.projectId || !projectIds.has(n.projectId));
+}
+
 export function previewDeleteProject(projectId: string, user: Profile) {
   if (user.roleKey !== "art_director") {
     throw new Error("Only an Art Director can delete projects");
@@ -927,22 +948,7 @@ export function previewDeleteProject(projectId: string, user: Profile) {
   const project = db.projects.find((p) => p.id === projectId);
   if (!project) throw new Error("Project not found");
 
-  db.projects = db.projects.filter((p) => p.id !== projectId);
-  for (const child of db.projects) {
-    if (child.parentProjectId === projectId) child.parentProjectId = null;
-  }
-  db.projectDepartments = db.projectDepartments.filter((d) => d.projectId !== projectId);
-  db.workItems = db.workItems.filter((w) => w.projectId !== projectId);
-  db.tasks = db.tasks.filter((t) => t.projectId !== projectId);
-  db.assets = db.assets.filter((a) => a.projectId !== projectId);
-  db.prompts = db.prompts.filter((p) => p.projectId !== projectId);
-  db.deliverables = db.deliverables.filter((d) => d.projectId !== projectId);
-  db.comments = db.comments.filter((c) => c.projectId !== projectId);
-  db.reviews = db.reviews.filter((r) => r.projectId !== projectId);
-  db.approvals = db.approvals.filter((a) => a.projectId !== projectId);
-  db.reports = db.reports.filter((r) => r.projectId !== projectId);
-  db.notifications = db.notifications.filter((n) => n.projectId !== projectId);
-
+  cascadeDeletePreviewProjects(db, new Set([projectId]));
   pushActivity(user, "deleted_project", `Deleted project "${project.title}"`, null, project.clientId);
   emitPreviewChange("project_deleted");
   return { deletedId: project.id, clientId: project.clientId };
@@ -1168,6 +1174,34 @@ export function previewUpdateClient(
 
   emitPreviewChange("client_updated");
   return enrichClients([client])[0];
+}
+
+export function previewDeleteClient(clientId: string, user: Profile) {
+  if (user.roleKey !== "art_director") {
+    throw new Error("Only an Art Director can delete clients");
+  }
+  const db = getPreviewDb();
+  const client = db.clients.find((c) => c.id === clientId);
+  if (!client) throw new Error("Client not found");
+
+  const clientProjectIds = new Set(
+    db.projects.filter((p) => p.clientId === clientId).map((p) => p.id)
+  );
+  cascadeDeletePreviewProjects(db, clientProjectIds);
+  db.clients = db.clients.filter((c) => c.id !== clientId);
+  db.assets = db.assets.filter((a) => a.clientId !== clientId);
+  db.reports = db.reports.filter((r) => r.clientId !== clientId);
+  db.invitations = db.invitations.filter((i) => i.clientId !== clientId);
+
+  pushActivity(
+    user,
+    "deleted_client",
+    `Deleted client "${client.businessName}" and all linked campaigns`,
+    null,
+    null
+  );
+  emitPreviewChange("client_deleted");
+  return { deletedId: client.id, businessName: client.businessName };
 }
 
 export function previewCreateProject(

@@ -12,6 +12,114 @@ import {
 } from "@/components/ui/dialog";
 import { useAppContext } from "@/components/providers/AppProviders";
 
+interface TileDeleteButtonProps {
+  ariaLabel: string;
+  onClick: () => void;
+}
+
+export function TileDeleteButton({ ariaLabel, onClick }: TileDeleteButtonProps) {
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      onKeyDown={(e) => e.stopPropagation()}
+      aria-label={ariaLabel}
+      title="Delete"
+      className="flex h-7 w-7 items-center justify-center rounded-full border border-border/80 bg-surface/85 text-muted-foreground shadow-2xs backdrop-blur-md transition-colors hover:border-rose-400/60 hover:bg-rose-500/15 hover:text-rose-600 dark:bg-[#15121F]/80 dark:hover:text-rose-400"
+    >
+      <Trash2 className="h-3.5 w-3.5" />
+    </button>
+  );
+}
+
+interface ConfirmDeleteModalProps {
+  open: boolean;
+  title: string;
+  targetName: string;
+  descriptionSuffix: string;
+  confirmLabel: string;
+  successTitle: string;
+  endpoint: string;
+  onClose: () => void;
+  onDeleted: () => Promise<void> | void;
+}
+
+function ConfirmDeleteModal({
+  open,
+  title,
+  targetName,
+  descriptionSuffix,
+  confirmLabel,
+  successTitle,
+  endpoint,
+  onClose,
+  onDeleted,
+}: ConfirmDeleteModalProps) {
+  const { toast } = useAppContext();
+  const [deleting, setDeleting] = useState(false);
+
+  async function confirmDelete() {
+    setDeleting(true);
+    try {
+      const res = await fetch(endpoint, { method: "DELETE" });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        toast({
+          title: "Delete failed",
+          description: data.error ?? "Unable to complete deletion",
+          variant: "error",
+        });
+        return;
+      }
+      toast({
+        title: successTitle,
+        description: `"${targetName}" has been permanently removed.`,
+        variant: "success",
+      });
+      onClose();
+      await onDeleted();
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && !deleting && onClose()}>
+      <DialogContent className="max-w-md rounded-3xl">
+        <DialogHeader>
+          <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-2xl border border-rose-300/60 bg-rose-500/10 text-rose-600 dark:border-rose-700/50 dark:text-rose-400">
+            <AlertTriangle className="h-5 w-5" />
+          </div>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>
+            Are you sure you want to permanently delete{" "}
+            <strong className="text-foreground">{targetName}</strong>?{" "}
+            {descriptionSuffix}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="mt-4 flex justify-end gap-2">
+          <Button type="button" variant="outline" disabled={deleting} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            disabled={deleting}
+            onClick={() => void confirmDelete()}
+          >
+            <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+            {deleting ? "Deleting..." : confirmLabel}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 interface DeleteProjectDialogProps {
   project: {
     id: string;
@@ -27,69 +135,52 @@ export function DeleteProjectDialog({
   onClose,
   onDeleted,
 }: DeleteProjectDialogProps) {
-  const { toast } = useAppContext();
-  const [deleting, setDeleting] = useState(false);
-
-  async function confirmDelete() {
-    if (!project) return;
-    setDeleting(true);
-    try {
-      const res = await fetch(`/api/projects/${project.id}`, {
-        method: "DELETE",
-      });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        toast({
-          title: "Delete failed",
-          description: data.error ?? "Unable to delete project",
-          variant: "error",
-        });
-        return;
-      }
-      toast({
-        title: "Project Deleted",
-        description: `"${project.title}" has been permanently removed.`,
-        variant: "success",
-      });
-      onClose();
-      await onDeleted();
-    } finally {
-      setDeleting(false);
-    }
-  }
-
   return (
-    <Dialog open={Boolean(project)} onOpenChange={(open) => !open && !deleting && onClose()}>
-      <DialogContent className="max-w-md rounded-3xl">
-        <DialogHeader>
-          <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-2xl border border-rose-300/60 bg-rose-500/10 text-rose-600 dark:border-rose-700/50 dark:text-rose-400">
-            <AlertTriangle className="h-5 w-5" />
-          </div>
-          <DialogTitle>Delete Project</DialogTitle>
-          <DialogDescription>
-            Are you sure you want to permanently delete{" "}
-            <strong className="text-foreground">
-              {project?.title || project?.client?.businessName}
-            </strong>
-            ? All assets, prompts, comments, and deliverables inside this project will be removed. The static client business profile will remain intact.
-          </DialogDescription>
-        </DialogHeader>
+    <ConfirmDeleteModal
+      open={Boolean(project)}
+      title="Delete Project"
+      targetName={project?.title || project?.client?.businessName || "Project"}
+      descriptionSuffix="All assets, prompts, comments, and deliverables inside this project will be removed. The static client business profile will remain intact."
+      confirmLabel="Delete Project"
+      successTitle="Project Deleted"
+      endpoint={project ? `/api/projects/${project.id}` : ""}
+      onClose={onClose}
+      onDeleted={onDeleted}
+    />
+  );
+}
 
-        <div className="mt-4 flex justify-end gap-2">
-          <Button type="button" variant="outline" disabled={deleting} onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            disabled={deleting}
-            onClick={() => void confirmDelete()}
-          >
-            <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-            {deleting ? "Deleting..." : "Delete Project"}
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
+interface DeleteClientDialogProps {
+  client: {
+    id: string;
+    businessName: string;
+  } | null;
+  projectCount?: number;
+  onClose: () => void;
+  onDeleted: () => Promise<void> | void;
+}
+
+export function DeleteClientDialog({
+  client,
+  projectCount = 0,
+  onClose,
+  onDeleted,
+}: DeleteClientDialogProps) {
+  return (
+    <ConfirmDeleteModal
+      open={Boolean(client)}
+      title="Delete Client"
+      targetName={client?.businessName || "Client"}
+      descriptionSuffix={
+        projectCount > 0
+          ? `This will permanently remove the client profile along with all ${projectCount} linked project${projectCount === 1 ? "" : "s"} and production assets.`
+          : "This will permanently remove the client profile and its brand details."
+      }
+      confirmLabel="Delete Client"
+      successTitle="Client Deleted"
+      endpoint={client ? `/api/clients?id=${encodeURIComponent(client.id)}` : ""}
+      onClose={onClose}
+      onDeleted={onDeleted}
+    />
   );
 }
