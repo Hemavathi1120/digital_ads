@@ -1,17 +1,19 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ArrowLeft,
   Bell,
+  ChevronDown,
   LogOut,
   Moon,
   Search,
   Sparkles,
   Sun,
+  Users,
   X,
 } from "lucide-react";
 import { DataI2ILogo } from "@/components/brand/DataI2ILogo";
@@ -56,7 +58,9 @@ export function AppShell({
   const { theme, toggleTheme } = useAppContext();
 
   const [notifOpen, setNotifOpen] = useState(false);
+  const [adMenuOpen, setAdMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const adMenuRef = useRef<HTMLDivElement>(null);
   const [markedAllReadAt, setMarkedAllReadAt] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<{
@@ -73,6 +77,24 @@ export function AppShell({
   useRealtimeSync(mode, () => {
     onRealtimeRefresh?.();
   });
+
+  useEffect(() => {
+    if (!adMenuOpen) return;
+    function handleOutside(e: MouseEvent) {
+      if (adMenuRef.current && !adMenuRef.current.contains(e.target as Node)) {
+        setAdMenuOpen(false);
+      }
+    }
+    function handleEsc(e: KeyboardEvent) {
+      if (e.key === "Escape") setAdMenuOpen(false);
+    }
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleEsc);
+    };
+  }, [adMenuOpen]);
 
   useEffect(() => {
     if (!searchQuery.trim()) return;
@@ -254,28 +276,107 @@ export function AppShell({
               {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
 
-            {/* User Profile Pill */}
-            <div className="hidden sm:flex items-center gap-2 rounded-full border border-border/90 bg-surface/90 py-1 pl-1.5 pr-3 shadow-2xs">
-              <Avatar name={user.fullName} src={user.avatarUrl} size="sm" />
-              <div className="leading-tight">
-                <p className="text-xs font-semibold text-foreground">{user.fullName}</p>
-                <p className="flex items-center gap-1 text-[10px] text-muted-foreground">
-                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#95C91A] dark:bg-[#D5FA73]" />
-                  {ROLE_META[user.roleKey].label}
-                </p>
-              </div>
-            </div>
+            {user.roleKey === "art_director" ? (
+              /* Art Director Segmented Menu Button (Role Assign + Sign out popup) */
+              <div ref={adMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotifOpen(false);
+                    setAdMenuOpen((v) => !v);
+                  }}
+                  aria-expanded={adMenuOpen}
+                  aria-haspopup="menu"
+                  className={cn(
+                    "inline-flex items-center gap-2 rounded-full border bg-surface/90 py-1 pl-1.5 pr-3 shadow-2xs transition-all cursor-pointer",
+                    adMenuOpen
+                      ? "border-[#592CE5]/50 ring-2 ring-[#592CE5]/20"
+                      : "border-border/90 hover:border-[#592CE5]/35 hover:bg-muted/80"
+                  )}
+                >
+                  <Avatar name={user.fullName} src={user.avatarUrl} size="sm" />
+                  <div className="hidden sm:block text-left leading-tight">
+                    <p className="text-xs font-semibold text-foreground">{user.fullName}</p>
+                    <p className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                      <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#95C91A] dark:bg-[#D5FA73]" />
+                      {ROLE_META[user.roleKey].label}
+                    </p>
+                  </div>
+                  <ChevronDown
+                    className={cn(
+                      "h-3.5 w-3.5 text-muted-foreground transition-transform duration-200",
+                      adMenuOpen && "rotate-180 text-foreground"
+                    )}
+                  />
+                </button>
 
-            {/* Sign Out */}
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border/90 bg-surface/90 px-3 text-xs font-medium text-muted-foreground shadow-2xs transition-all hover:border-rose-400/40 hover:bg-muted hover:text-foreground"
-              title="Sign out"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Sign out</span>
-            </button>
+                <AnimatePresence>
+                  {adMenuOpen && (
+                    <motion.div
+                      role="menu"
+                      initial={{ opacity: 0, y: 6, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 6, scale: 0.96 }}
+                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                      className="absolute right-0 top-11 z-50 w-52 overflow-hidden rounded-2xl border border-border/90 bg-surface/95 p-1.5 shadow-xl shadow-[#3E346F]/10 backdrop-blur-2xl dark:bg-[#191427]/95 dark:shadow-black/50"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAdMenuOpen(false);
+                          router.push("/art-director?view=users");
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted cursor-pointer"
+                      >
+                        <Users className="h-3.5 w-3.5 text-[#592CE5] dark:text-[#D5FA73]" />
+                        <span>Role Assign</span>
+                      </button>
+
+                      <div className="my-1 h-px bg-border/60" />
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAdMenuOpen(false);
+                          void handleLogout();
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-rose-600 transition-colors hover:bg-rose-500/10 dark:text-rose-400 cursor-pointer"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                        <span>Sign out</span>
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            ) : (
+              <>
+                {/* User Profile Pill */}
+                <div className="hidden sm:flex items-center gap-2 rounded-full border border-border/90 bg-surface/90 py-1 pl-1.5 pr-3 shadow-2xs">
+                  <Avatar name={user.fullName} src={user.avatarUrl} size="sm" />
+                  <div className="leading-tight">
+                    <p className="text-xs font-semibold text-foreground">{user.fullName}</p>
+                    <p className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                      <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#95C91A] dark:bg-[#D5FA73]" />
+                      {ROLE_META[user.roleKey].label}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Sign Out */}
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border/90 bg-surface/90 px-3 text-xs font-medium text-muted-foreground shadow-2xs transition-all hover:border-rose-400/40 hover:bg-muted hover:text-foreground"
+                  title="Sign out"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span className="hidden md:inline">Sign out</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
 
