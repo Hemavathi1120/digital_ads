@@ -47,7 +47,7 @@ export async function POST(request: Request) {
       if (profileErr || !profile) {
         await supabase.auth.signOut();
         return NextResponse.json(
-          { error: "Account profile not provisioned. Contact your SME administrator." },
+          { error: "Account profile not provisioned. Contact your Art Director administrator." },
           { status: 403 }
         );
       }
@@ -55,7 +55,7 @@ export async function POST(request: Request) {
       if (!profile.is_approved) {
         await supabase.auth.signOut();
         return NextResponse.json(
-          { error: "Your email has not been approved by the SME administrator." },
+          { error: "Your email has not been approved by the Art Director." },
           { status: 403 }
         );
       }
@@ -63,7 +63,22 @@ export async function POST(request: Request) {
       if (!profile.is_active) {
         await supabase.auth.signOut();
         return NextResponse.json(
-          { error: "Your account has been deactivated. Contact your SME administrator." },
+          { error: "Your account has been deactivated. Contact your Art Director." },
+          { status: 403 }
+        );
+      }
+
+      const normalizedRole: RoleKey | null =
+        profile.role_key === "art_director" || profile.role_key === "sme"
+          ? "art_director"
+          : profile.role_key === "team_member"
+          ? "team_member"
+          : null;
+
+      if (!normalizedRole) {
+        await supabase.auth.signOut();
+        return NextResponse.json(
+          { error: "This portal is restricted to Art Directors and Team Members." },
           { status: 403 }
         );
       }
@@ -73,8 +88,8 @@ export async function POST(request: Request) {
         .update({ last_login_at: new Date().toISOString() })
         .eq("id", profile.id);
 
-      const redirectTo = getPortalPathForRole(profile.role_key as RoleKey);
-      return NextResponse.json({ redirectTo, roleKey: profile.role_key });
+      const redirectTo = getPortalPathForRole(normalizedRole);
+      return NextResponse.json({ redirectTo, roleKey: normalizedRole });
     }
 
     // Development Preview Mode (server-validated against preview database)

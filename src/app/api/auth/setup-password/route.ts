@@ -39,8 +39,14 @@ export async function POST(request: Request) {
         .select("role_key")
         .eq("id", userRes.user.id)
         .single();
+      const normalizedRole =
+        profile?.role_key === "sme"
+          ? "art_director"
+          : profile?.role_key === "art_director" || profile?.role_key === "team_member"
+          ? profile.role_key
+          : null;
       return NextResponse.json({
-        redirectTo: profile ? getPortalPathForRole(profile.role_key) : "/login",
+        redirectTo: normalizedRole ? getPortalPathForRole(normalizedRole) : "/login",
       });
     }
 

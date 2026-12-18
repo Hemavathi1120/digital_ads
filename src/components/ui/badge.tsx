@@ -3,19 +3,19 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const badgeVariants = cva(
-  "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+  "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium tracking-tight transition-colors backdrop-blur-sm",
   {
     variants: {
       variant: {
-        neutral: "bg-muted text-muted-foreground border border-border",
+        neutral: "bg-muted/85 text-muted-foreground border border-border/80",
         indigo:
-          "bg-[#EADFFF] text-[#3E346F] dark:bg-[#3E346F]/45 dark:text-[#EADFFF] border border-[#554985]/20",
+          "bg-[#EADFFF]/90 text-[#3E346F] dark:bg-[#3E346F]/55 dark:text-[#EADFFF] border border-[#592CE5]/20 dark:border-[#EADFFF]/15",
         lime:
-          "bg-[#D5FA73] text-[#15121F] font-semibold border border-[#b4df47]",
+          "bg-[#D5FA73] text-[#15121F] font-semibold border border-[#b4df47] shadow-2xs",
         amber:
-          "bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200 border border-amber-300/60 dark:border-amber-700/50",
+          "bg-amber-100/95 text-amber-900 dark:bg-amber-950/70 dark:text-amber-200 border border-amber-300/70 dark:border-amber-700/50",
         danger:
-          "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-200 border border-rose-300/60",
+          "bg-rose-100/95 text-rose-800 dark:bg-rose-950/70 dark:text-rose-200 border border-rose-300/70",
       },
     },
     defaultVariants: {

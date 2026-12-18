@@ -6,20 +6,28 @@ import { PREVIEW_COOKIE_NAME } from "@/lib/auth/session";
 import { getPortalPathForRole } from "@/lib/auth/guards";
 import { RoleKey } from "@/types/domain";
 
-const PUBLIC_PATHS = ["/login", "/auth/setup-password"];
+const PUBLIC_PATHS = ["/login", "/auth/setup-password", "/accept-invite"];
 
 export async function proxy(request: NextRequest) {
-  const { pathname } = request.nextUrl;
+  const { pathname, search } = request.nextUrl;
+
+  if (pathname === "/accept-invite" || pathname.startsWith("/accept-invite/")) {
+    return NextResponse.redirect(new URL(`/auth/setup-password${search}`, request.url));
+  }
 
   if (
     pathname.startsWith("/_next") ||
-    pathname.startsWith("/api") ||
     pathname === "/favicon.ico" ||
     pathname.endsWith(".svg") ||
-    pathname.endsWith(".png")
+    pathname.endsWith(".png") ||
+    pathname.endsWith(".jpg") ||
+    pathname.endsWith(".jpeg") ||
+    pathname.endsWith(".webp")
   ) {
     return NextResponse.next();
   }
+
+  const isApiRoute = pathname.startsWith("/api");
 
   let response = NextResponse.next({
     request: { headers: request.headers },
@@ -52,6 +60,10 @@ export async function proxy(request: NextRequest) {
       data: { user },
     } = await supabase.auth.getUser();
 
+    if (isApiRoute) {
+      return response;
+    }
+
     if (user) {
       const { data: profile } = await supabase
         .from("profiles")
@@ -60,17 +72,35 @@ export async function proxy(request: NextRequest) {
         .maybeSingle();
 
       if (profile && profile.is_approved && profile.is_active) {
-        isAuthed = true;
-        roleKey = profile.role_key as RoleKey;
+        const normalized =
+          profile.role_key === "sme" || profile.role_key === "art_director"
+            ? "art_director"
+            : profile.role_key === "team_member"
+            ? "team_member"
+            : null;
+        if (normalized) {
+          isAuthed = true;
+          roleKey = normalized;
+        }
       }
     }
   } else {
     const token = request.cookies.get(PREVIEW_COOKIE_NAME)?.value;
     const payload = verifySessionToken(token);
-    if (payload) {
+    const normalized =
+      payload && (payload.roleKey === "sme" || payload.roleKey === "art_director")
+        ? "art_director"
+        : payload?.roleKey === "team_member"
+        ? "team_member"
+        : null;
+    if (normalized) {
       isAuthed = true;
-      roleKey = payload.roleKey as RoleKey;
+      roleKey = normalized;
     }
+  }
+
+  if (isApiRoute) {
+    return response;
   }
 
   const isPublic = PUBLIC_PATHS.some((p) => pathname.startsWith(p));
@@ -87,23 +117,42 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL(target, request.url));
   }
 
-  // Strict portal isolation
+  // Strict two-portal isolation & legacy route normalization (Art Director + Team Member only)
   if (roleKey) {
-    if (pathname.startsWith("/sme") && roleKey !== "sme") {
-      return NextResponse.redirect(new URL(getPortalPathForRole(roleKey), request.url));
+    if (pathname === "/sme/users" || pathname.startsWith("/sme/users/")) {
+      return NextResponse.redirect(
+        new URL(roleKey === "art_director" ? "/art-director/users" : "/team", request.url)
+      );
     }
-    if (pathname.startsWith("/art-director") && roleKey !== "art_director") {
-      return NextResponse.redirect(new URL(getPortalPathForRole(roleKey), request.url));
+    if (
+      pathname.startsWith("/sme") ||
+      pathname.startsWith("/client") ||
+      pathname.startsWith("/vault") ||
+      pathname === "/projects"
+    ) {
+      const target =
+        pathname.startsWith("/sme") || pathname.startsWith("/projects")
+          ? roleKey === "art_director"
+            ? "/art-director?view=projects"
+            : "/team?view=projects"
+          : getPortalPathForRole(roleKey);
+      return NextResponse.redirect(new URL(target, request.url));
     }
-    if (pathname.startsWith("/team") && roleKey !== "team_member") {
-      return NextResponse.redirect(new URL(getPortalPathForRole(roleKey), request.url));
+    if (pathname.startsWith("/art-director")) {
+      if (roleKey !== "art_director") {
+        return NextResponse.redirect(new URL("/team", request.url));
+      }
+      if (pathname !== "/art-director" && pathname !== "/art-director/users") {
+        return NextResponse.redirect(new URL("/art-director?view=projects", request.url));
+      }
     }
-    if (pathname.startsWith("/client") && roleKey !== "client") {
-      return NextResponse.redirect(new URL(getPortalPathForRole(roleKey), request.url));
-    }
-    if (pathname.startsWith("/projects") && roleKey === "client") {
-      const rest = pathname.replace(/^\/projects/, "");
-      return NextResponse.redirect(new URL(`/client/projects${rest}`, request.url));
+    if (pathname.startsWith("/team")) {
+      if (roleKey !== "team_member") {
+        return NextResponse.redirect(new URL("/art-director", request.url));
+      }
+      if (pathname !== "/team") {
+        return NextResponse.redirect(new URL("/team?view=projects", request.url));
+      }
     }
   }
 
@@ -111,6 +160,6 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|webp)$).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|webp)$).*)"],
 };
 

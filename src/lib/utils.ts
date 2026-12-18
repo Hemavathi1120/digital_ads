@@ -36,6 +36,18 @@ export function formatDate(dateInput: string | Date | null | undefined): string 
   });
 }
 
+export function formatDateTime(dateInput: string | Date | null | undefined): string {
+  if (!dateInput) return "—";
+  const date = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 export function getInitials(name: string | null | undefined): string {
   if (!name) return "U";
   const parts = name.trim().split(/\s+/);

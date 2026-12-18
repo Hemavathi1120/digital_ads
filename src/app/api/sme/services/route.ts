@@ -4,7 +4,7 @@ import { smeManageService } from "@/lib/data/repository";
 import { DepartmentKey } from "@/types/domain";
 
 export async function POST(request: Request) {
-  const auth = await requireApiUser(["sme"]);
+  const auth = await requireApiUser(["art_director"]);
   if (!auth.ok) return auth.response;
   try {
     const body = (await request.json()) as {
@@ -32,7 +32,7 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const auth = await requireApiUser(["sme"]);
+  const auth = await requireApiUser(["art_director"]);
   if (!auth.ok) return auth.response;
   try {
     const body = (await request.json()) as {

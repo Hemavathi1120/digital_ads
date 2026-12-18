@@ -6,29 +6,33 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireApiUser(["sme", "art_director", "team_member"]);
+  const auth = await requireApiUser(["art_director", "team_member"]);
   if (!auth.ok) return auth.response;
   const { id } = await context.params;
 
   try {
     const body = (await request.json()) as {
       deliverableId?: string | null;
+      workItemId?: string | null;
       title: string;
       description?: string;
       fileUrl?: string | null;
       externalUrl?: string | null;
       notes?: string;
+      isDraft?: boolean;
     };
     if (!body.title?.trim() && !body.deliverableId) {
       return NextResponse.json({ error: "Deliverable title is required" }, { status: 400 });
     }
     const deliverable = await submitDeliverableVersion(id, auth.user, {
       deliverableId: body.deliverableId ?? null,
+      workItemId: body.workItemId ?? null,
       title: body.title ?? "",
       description: body.description ?? "",
       fileUrl: body.fileUrl ?? null,
       externalUrl: body.externalUrl ?? null,
       notes: body.notes ?? "",
+      isDraft: Boolean(body.isDraft),
     });
     return NextResponse.json({ deliverable }, { status: 201 });
   } catch (err) {

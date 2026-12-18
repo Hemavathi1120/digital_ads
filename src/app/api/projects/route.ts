@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth/guards";
 import { createProjectRecord } from "@/lib/data/repository";
-import { ProjectPriority } from "@/types/domain";
+import { DepartmentKey, ProjectPriority } from "@/types/domain";
 
 export async function POST(request: Request) {
-  const auth = await requireApiUser(["art_director", "sme"]);
+  const auth = await requireApiUser(["art_director"]);
   if (!auth.ok) return auth.response;
 
   try {
@@ -17,6 +17,7 @@ export async function POST(request: Request) {
       deadline?: string | null;
       serviceIds?: string[];
       ownerId?: string | null;
+      preferredDepartments?: DepartmentKey[];
     };
 
     if (!body.clientId || !body.title?.trim()) {
@@ -35,6 +36,7 @@ export async function POST(request: Request) {
       deadline: body.deadline || null,
       serviceIds: body.serviceIds ?? [],
       ownerId: body.ownerId ?? null,
+      preferredDepartments: body.preferredDepartments ?? [],
     });
 
     return NextResponse.json({ project }, { status: 201 });

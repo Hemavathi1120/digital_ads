@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth/guards";
 import { getProjectDetail, updateProjectWorkflow } from "@/lib/data/repository";
-import { ProjectPriority, ProjectStatus } from "@/types/domain";
+import { ClientPublicationStatus, DepartmentKey, ProjectPriority, ProjectStatus } from "@/types/domain";
 
 export async function GET(
   _request: Request,
@@ -21,12 +21,15 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireApiUser(["sme", "art_director", "team_member"]);
+  const auth = await requireApiUser(["art_director", "team_member"]);
   if (!auth.ok) return auth.response;
   const { id } = await context.params;
 
   try {
     const body = (await request.json()) as {
+      title?: string;
+      requirements?: string;
+      additionalInstructions?: string;
       status?: ProjectStatus;
       progress?: number;
       blockingReason?: string | null;
@@ -34,6 +37,9 @@ export async function PATCH(
       collaboratorIds?: string[];
       priority?: ProjectPriority;
       deadline?: string | null;
+      clientFeedback?: string | null;
+      publicationStatus?: ClientPublicationStatus;
+      preferredDepartments?: DepartmentKey[];
     };
     const project = await updateProjectWorkflow(id, auth.user, body);
     return NextResponse.json({ project });

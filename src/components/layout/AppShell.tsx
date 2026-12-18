@@ -1,31 +1,18 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
-  LayoutDashboard,
-  Users,
-  Briefcase,
-  FolderKanban,
-  Layers,
-  CheckSquare,
-  BarChart3,
-  History,
+  ArrowLeft,
   Bell,
-  Search,
-  Sun,
-  Moon,
   LogOut,
-  ChevronLeft,
-  ChevronRight,
-  Menu,
-  X,
-  Palette,
+  Moon,
+  Search,
   Sparkles,
-  FileCheck2,
-  FolderOpen,
+  Sun,
+  X,
 } from "lucide-react";
 import { DataI2ILogo } from "@/components/brand/DataI2ILogo";
 import { Avatar } from "@/components/ui/avatar";
@@ -42,47 +29,16 @@ import {
   Profile,
   PromptRecord,
   ROLE_META,
-  RoleKey,
 } from "@/types/domain";
-
-interface NavItem {
-  label: string;
-  href: string;
-  icon: React.ComponentType<{ className?: string }>;
-}
-
-const NAV_BY_ROLE: Record<RoleKey, NavItem[]> = {
-  sme: [
-    { label: "Executive Dashboard", href: "/sme", icon: LayoutDashboard },
-    { label: "User Management", href: "/sme/users", icon: Users },
-    { label: "Approvals & Forward", href: "/sme/approvals", icon: FileCheck2 },
-    { label: "Clients", href: "/sme/clients", icon: Briefcase },
-    { label: "All Projects", href: "/sme/projects", icon: FolderKanban },
-    { label: "Services & Depts", href: "/sme/services", icon: Layers },
-    { label: "Reports & Analytics", href: "/sme/reports", icon: BarChart3 },
-    { label: "Activity History", href: "/sme/activity", icon: History },
-  ],
-  art_director: [
-    { label: "Creative Dashboard", href: "/art-director", icon: LayoutDashboard },
-    { label: "Clients", href: "/art-director/clients", icon: Briefcase },
-    { label: "Projects", href: "/art-director/projects", icon: FolderKanban },
-    { label: "Review Centre", href: "/art-director/reviews", icon: CheckSquare },
-    { label: "Team Overview", href: "/art-director/team", icon: Users },
-    { label: "Asset Library", href: "/art-director/assets", icon: FolderOpen },
-  ],
-  team_member: [
-    { label: "Project Marketplace", href: "/team", icon: FolderKanban },
-  ],
-  client: [
-    { label: "My Projects", href: "/client", icon: Palette },
-  ],
-};
 
 interface AppShellProps {
   user: Profile;
   mode: "supabase" | "preview";
   initialNotifications?: NotificationItem[];
   onRealtimeRefresh?: () => void;
+  backHref?: string;
+  backLabel?: string;
+  onBack?: () => void;
   children: React.ReactNode;
 }
 
@@ -91,19 +47,18 @@ export function AppShell({
   mode,
   initialNotifications = [],
   onRealtimeRefresh,
+  backHref,
+  backLabel = "Home",
+  onBack,
   children,
 }: AppShellProps) {
-  const pathname = usePathname();
   const router = useRouter();
   const { theme, toggleTheme } = useAppContext();
 
-  const [collapsed, setCollapsed] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
-  const [markedAllReadAt, setMarkedAllReadAt] = useState<number | null>(null);
-
-  const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
+  const [markedAllReadAt, setMarkedAllReadAt] = useState<number | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<{
     projects: EnrichedProject[];
     clients: Client[];
@@ -112,36 +67,31 @@ export function AppShell({
   } | null>(null);
 
   const notifications = markedAllReadAt
-    ? initialNotifications.map((n) =>
-        new Date(n.createdAt).getTime() <= markedAllReadAt ? { ...n, isRead: true } : n
-      )
+    ? initialNotifications.map((n) => ({ ...n, isRead: true }))
     : initialNotifications;
 
-  const handleRefresh = useCallback(() => {
-    if (onRealtimeRefresh) {
-      onRealtimeRefresh();
-    } else {
-      router.refresh();
-    }
-  }, [onRealtimeRefresh, router]);
-
-  useRealtimeSync(mode, handleRefresh);
+  useRealtimeSync(mode, () => {
+    onRealtimeRefresh?.();
+  });
 
   useEffect(() => {
     if (!searchQuery.trim()) return;
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/search?q=${encodeURIComponent(searchQuery.trim())}`);
+        const res = await fetch(`/api/search?q=${encodeURIComponent(searchQuery)}`, {
+          cache: "no-store",
+        });
         if (res.ok) {
-          const data = await res.json();
-          setSearchResults(data);
+          setSearchResults(await res.json());
         }
       } catch {
-        // Ignore transient search errors
+        // Ignore transient search error
       }
     }, 200);
     return () => clearTimeout(timer);
   }, [searchQuery]);
+
+  const visibleSearchResults = searchQuery.trim() ? searchResults : null;
 
   async function markAllRead() {
     setMarkedAllReadAt(Date.now());
@@ -154,286 +104,94 @@ export function AppShell({
     router.refresh();
   }
 
-  const navItems = NAV_BY_ROLE[user.roleKey] ?? [];
   const unreadCount = notifications.filter((n) => !n.isRead).length;
+  const homeHref = ROLE_META[user.roleKey]?.portalPath ?? "/art-director";
 
   return (
-    <div className="flex min-h-screen bg-background text-foreground">
-      {/* Desktop Sidebar */}
-      <motion.aside
-        animate={{ width: collapsed ? 76 : 244 }}
-        transition={{ duration: 0.22, ease: "easeOut" }}
-        className="hidden md:flex shrink-0 flex-col border-r border-border bg-surface/90 backdrop-blur-md"
-      >
-        <div className="flex h-16 items-center justify-between border-b border-border px-4">
-          <DataI2ILogo collapsed={collapsed} />
-          <button
-            type="button"
-            onClick={() => setCollapsed((v) => !v)}
-            className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          >
-            {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
-          </button>
-        </div>
+    <div className="relative flex min-h-screen flex-col overflow-x-hidden bg-background text-foreground">
+      {/* Subtle Gallery Ambient Lighting & Architectural Micro-Grid */}
+      <div
+        aria-hidden
+        className="pointer-events-none fixed inset-0 studio-dot-grid opacity-30 dark:opacity-20"
+      />
+      <div
+        aria-hidden
+        className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_12%_10%,rgba(89,44,229,0.09),transparent_42%),radial-gradient(circle_at_88%_88%,rgba(213,250,115,0.08),transparent_38%)] dark:bg-[radial-gradient(circle_at_12%_10%,rgba(89,44,229,0.22),transparent_46%),radial-gradient(circle_at_88%_88%,rgba(62,52,111,0.24),transparent_46%)]"
+      />
 
-        <nav className="flex-1 space-y-1 p-3">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active =
-              pathname === item.href ||
-              (item.href !== "/sme" &&
-                item.href !== "/art-director" &&
-                item.href !== "/team" &&
-                item.href !== "/client" &&
-                pathname.startsWith(item.href));
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={cn(
-                  "flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-150",
-                  active
-                    ? "bg-[#3E346F] text-white shadow-sm dark:bg-[#554985]"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
+      {mode === "preview" && (
+        <div className="relative z-40 flex flex-wrap items-center justify-between gap-2 border-b border-amber-300/60 bg-amber-50/90 px-4 py-1 text-[11px] text-amber-950 dark:border-amber-700/50 dark:bg-amber-950/40 dark:text-amber-100">
+          <span className="font-medium">
+            Development Preview Mode — Data persists in local preview store.
+          </span>
+          <Badge variant="amber">Preview</Badge>
+        </div>
+      )}
+
+      {/* Minimal Top Bar (Zero sidebars, zero drawers) */}
+      <header className="sticky top-0 z-30 border-b border-border/75 bg-surface/75 shadow-[0_1px_12px_-6px_rgba(21,18,31,0.08)] backdrop-blur-2xl dark:bg-[#141020]/75 dark:shadow-black/40">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-3">
+            <Link href={homeHref} className="focus:outline-none">
+              <DataI2ILogo />
+            </Link>
+
+            {(onBack || backHref) && (
+              <div className="pl-2 border-l border-border/70">
+                {onBack ? (
+                  <button
+                    type="button"
+                    onClick={onBack}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface/90 px-3 py-1.5 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-muted"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    <span>{backLabel}</span>
+                  </button>
+                ) : (
+                  <Link
+                    href={backHref!}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface/90 px-3 py-1.5 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-muted"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    <span>{backLabel}</span>
+                  </Link>
                 )}
-                title={collapsed ? item.label : undefined}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                {!collapsed && <span className="truncate">{item.label}</span>}
-              </Link>
-            );
-          })}
-        </nav>
-
-        <div className="border-t border-border p-3">
-          <div
-            className={cn(
-              "flex items-center gap-2.5 rounded-xl bg-muted/60 p-2.5",
-              collapsed && "justify-center"
-            )}
-          >
-            <Avatar name={user.fullName} src={user.avatarUrl} size="sm" />
-            {!collapsed && (
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-semibold text-foreground">{user.fullName}</p>
-                <p className="truncate text-[11px] text-muted-foreground">
-                  {ROLE_META[user.roleKey].label}
-                </p>
               </div>
             )}
-          </div>
-        </div>
-      </motion.aside>
-
-      {/* Mobile Drawer */}
-      <AnimatePresence>
-        {mobileOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex md:hidden"
-          >
-            <div
-              className="fixed inset-0 bg-[#15121F]/60 backdrop-blur-xs"
-              onClick={() => setMobileOpen(false)}
-            />
-            <motion.aside
-              initial={{ x: -260 }}
-              animate={{ x: 0 }}
-              exit={{ x: -260 }}
-              transition={{ duration: 0.22 }}
-              className="relative z-10 flex w-64 flex-col border-r border-border bg-surface p-4"
-            >
-              <div className="mb-5 flex items-center justify-between">
-                <DataI2ILogo />
-                <button
-                  type="button"
-                  onClick={() => setMobileOpen(false)}
-                  className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <nav className="flex-1 space-y-1">
-                {navItems.map((item) => {
-                  const Icon = item.icon;
-                  const active = pathname === item.href;
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      onClick={() => setMobileOpen(false)}
-                      className={cn(
-                        "flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium",
-                        active
-                          ? "bg-[#3E346F] text-white"
-                          : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                      )}
-                    >
-                      <Icon className="h-4 w-4" />
-                      <span>{item.label}</span>
-                    </Link>
-                  );
-                })}
-              </nav>
-            </motion.aside>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {mode === "preview" && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-300/60 bg-amber-50/90 px-4 py-1.5 text-[11px] text-amber-950 dark:border-amber-700/50 dark:bg-amber-950/40 dark:text-amber-100">
-            <span className="font-medium">
-              Development Preview Mode — Supabase env credentials are not set. Data persists in local preview store.
-            </span>
-            <Badge variant="amber">Preview Mode</Badge>
-          </div>
-        )}
-
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-border bg-surface/85 px-4 backdrop-blur-md sm:px-6">
-          <div className="flex items-center gap-3 flex-1 max-w-xl">
-            <button
-              type="button"
-              onClick={() => setMobileOpen(true)}
-              className="rounded-lg p-2 text-muted-foreground hover:bg-muted md:hidden"
-              aria-label="Open navigation"
-            >
-              <Menu className="h-5 w-5" />
-            </button>
-
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input
-                value={searchQuery}
-                onFocus={() => setSearchOpen(true)}
-                onBlur={() => setTimeout(() => setSearchOpen(false), 180)}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setSearchQuery(val);
-                  if (!val.trim()) setSearchResults(null);
-                  setSearchOpen(true);
-                }}
-                placeholder={
-                  user.roleKey === "client"
-                    ? "Search your projects & assets..."
-                    : "Global search: projects, clients, assets, prompts..."
-                }
-                className="h-9 pl-9 bg-muted/60 border-transparent focus:border-border focus:bg-surface"
-              />
-              {searchOpen && searchResults && searchQuery.trim() && (
-                <div className="absolute left-0 right-0 top-11 z-40 max-h-96 overflow-y-auto rounded-2xl border border-border bg-surface p-3 shadow-xl">
-                  {searchResults.projects.length === 0 &&
-                  searchResults.clients.length === 0 &&
-                  searchResults.assets.length === 0 &&
-                  searchResults.prompts.length === 0 ? (
-                    <p className="p-2 text-xs text-muted-foreground">
-                      No matching authorized records found.
-                    </p>
-                  ) : (
-                    <div className="space-y-3 text-xs">
-                      {searchResults.projects.length > 0 && (
-                        <div>
-                          <p className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                            Projects
-                          </p>
-                          {searchResults.projects.map((p) => (
-                            <Link
-                              key={p.id}
-                              href={
-                                user.roleKey === "client"
-                                  ? `/client/projects/${p.id}`
-                                  : `/projects/${p.id}`
-                              }
-                              className="flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-muted"
-                            >
-                              <span className="font-medium text-foreground">{p.title}</span>
-                              <span className="text-[11px] text-muted-foreground">
-                                {p.client?.businessName}
-                              </span>
-                            </Link>
-                          ))}
-                        </div>
-                      )}
-                      {searchResults.assets.length > 0 && (
-                        <div>
-                          <p className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                            Assets
-                          </p>
-                          {searchResults.assets.map((a) => (
-                            <Link
-                              key={a.id}
-                              href={
-                                user.roleKey === "client"
-                                  ? `/client/projects/${a.projectId}`
-                                  : `/projects/${a.projectId}?tab=assets`
-                              }
-                              className="flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-muted"
-                            >
-                              <span className="font-medium">{a.title}</span>
-                              <Badge variant="neutral">{a.category}</Badge>
-                            </Link>
-                          ))}
-                        </div>
-                      )}
-                      {searchResults.prompts.length > 0 && (
-                        <div>
-                          <p className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                            Prompts
-                          </p>
-                          {searchResults.prompts.map((pr) => (
-                            <Link
-                              key={pr.id}
-                              href={`/projects/${pr.projectId}?tab=prompts`}
-                              className="flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-muted"
-                            >
-                              <span className="flex items-center gap-1.5 font-medium">
-                                <Sparkles className="h-3 w-3 text-primary" />
-                                {pr.title}
-                              </span>
-                              <span className="text-[11px] text-muted-foreground">{pr.aiTool}</span>
-                            </Link>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <div
-              className="hidden sm:flex items-center gap-1.5 rounded-full border border-border bg-muted/60 px-2.5 py-1 text-[11px] text-muted-foreground"
-              title="Real-time updates connected"
+            {/* Compact Search Toggle */}
+            <button
+              type="button"
+              onClick={() => setSearchOpen((v) => !v)}
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-border/90 bg-surface/90 text-muted-foreground shadow-2xs transition-all hover:border-[#592CE5]/35 hover:bg-muted hover:text-foreground"
+              aria-label="Search workspace"
+              title="Search"
             >
-              <span className="h-2 w-2 rounded-full bg-[#D5FA73] ring-2 ring-[#3E346F]/30" />
-              <span>Live</span>
-            </div>
+              <Search className="h-4 w-4" />
+            </button>
 
+            {/* Notifications */}
             <div className="relative">
               <button
                 type="button"
                 onClick={() => setNotifOpen((v) => !v)}
-                className="relative rounded-xl border border-border bg-surface p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="relative flex h-9 w-9 items-center justify-center rounded-full border border-border/90 bg-surface/90 text-muted-foreground shadow-2xs transition-all hover:border-[#592CE5]/35 hover:bg-muted hover:text-foreground"
                 aria-label="Notifications"
               >
                 <Bell className="h-4 w-4" />
                 {unreadCount > 0 && (
-                  <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#D5FA73] px-1 text-[10px] font-bold text-[#15121F]">
+                  <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#592CE5] px-1 text-[10px] font-bold text-white">
                     {unreadCount}
                   </span>
                 )}
               </button>
 
               {notifOpen && (
-                <div className="absolute right-0 top-11 z-40 w-80 rounded-2xl border border-border bg-surface p-3 shadow-xl">
+                <div className="absolute right-0 top-11 z-50 w-80 rounded-2xl border border-border bg-surface/95 p-3 shadow-xl backdrop-blur-xl sm:w-96">
                   <div className="mb-2 flex items-center justify-between px-1">
-                    <span className="font-display text-xs font-semibold">Notifications</span>
+                    <span className="text-xs font-semibold">Notifications</span>
                     {unreadCount > 0 && (
                       <button
                         type="button"
@@ -450,57 +208,192 @@ export function AppShell({
                         All caught up.
                       </p>
                     ) : (
-                      notifications.slice(0, 12).map((n) => (
-                        <Link
-                          key={n.id}
-                          href={n.link || "#"}
-                          onClick={() => setNotifOpen(false)}
-                          className={cn(
-                            "block rounded-xl border p-2.5 text-xs transition-colors hover:bg-muted",
-                            n.isRead
-                              ? "border-transparent opacity-75"
-                              : "border-primary/20 bg-[#EADFFF]/35 dark:bg-[#3E346F]/25"
-                          )}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-foreground">{n.title}</span>
-                            <span className="text-[10px] text-muted-foreground">
-                              {formatRelativeTime(n.createdAt)}
-                            </span>
-                          </div>
-                          <p className="mt-0.5 text-[11px] text-muted-foreground">{n.message}</p>
-                        </Link>
-                      ))
+                      notifications.slice(0, 12).map((n) => {
+                        const safeLink =
+                          !n.link ||
+                          n.link.startsWith("/sme") ||
+                          n.link.startsWith("/client") ||
+                          n.link.startsWith("/vault")
+                            ? homeHref
+                            : n.link;
+                        return (
+                          <Link
+                            key={n.id}
+                            href={safeLink}
+                            onClick={() => setNotifOpen(false)}
+                            className={cn(
+                              "block rounded-xl border p-2.5 text-xs transition-colors hover:bg-muted",
+                              n.isRead
+                                ? "border-transparent opacity-75"
+                                : "border-primary/20 bg-[#EADFFF]/35 dark:bg-[#3E346F]/25"
+                            )}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-foreground">{n.title}</span>
+                              <span className="text-[10px] text-muted-foreground">
+                                {formatRelativeTime(n.createdAt)}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-[11px] text-muted-foreground">{n.message}</p>
+                          </Link>
+                        );
+                      })
                     )}
                   </div>
                 </div>
               )}
             </div>
 
+            {/* Theme toggle */}
             <button
               type="button"
               onClick={toggleTheme}
-              className="rounded-xl border border-border bg-surface p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-border/90 bg-surface/90 text-muted-foreground shadow-2xs transition-all hover:border-[#592CE5]/35 hover:bg-muted hover:text-foreground"
               aria-label="Toggle theme"
             >
               {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
 
+            {/* User Profile Pill */}
+            <div className="hidden sm:flex items-center gap-2 rounded-full border border-border/90 bg-surface/90 py-1 pl-1.5 pr-3 shadow-2xs">
+              <Avatar name={user.fullName} src={user.avatarUrl} size="sm" />
+              <div className="leading-tight">
+                <p className="text-xs font-semibold text-foreground">{user.fullName}</p>
+                <p className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#95C91A] dark:bg-[#D5FA73]" />
+                  {ROLE_META[user.roleKey].label}
+                </p>
+              </div>
+            </div>
+
+            {/* Sign Out */}
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 py-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border/90 bg-surface/90 px-3 text-xs font-medium text-muted-foreground shadow-2xs transition-all hover:border-rose-400/40 hover:bg-muted hover:text-foreground"
               title="Sign out"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Sign out</span>
+              <span className="hidden md:inline">Sign out</span>
             </button>
           </div>
-        </header>
+        </div>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
-      </div>
+        {/* Expanding Global Search Strip */}
+        <AnimatePresence>
+          {searchOpen && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              className="border-t border-border/60 bg-surface/90"
+            >
+              <div className="relative mx-auto max-w-2xl px-4 py-3">
+                <div className="relative flex items-center gap-2">
+                  <Search className="pointer-events-none absolute left-3 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    autoFocus
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search projects, clients, assets, prompts..."
+                    className="h-9 pl-9 pr-9"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchOpen(false);
+                      setSearchQuery("");
+                    }}
+                    className="absolute right-2.5 text-muted-foreground hover:text-foreground"
+                    aria-label="Close search"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {visibleSearchResults && (
+                  <div className="mt-2 max-h-80 overflow-y-auto rounded-2xl border border-border bg-surface p-3 shadow-xl text-xs space-y-3">
+                    {visibleSearchResults.projects.length === 0 &&
+                    visibleSearchResults.assets.length === 0 &&
+                    visibleSearchResults.prompts.length === 0 ? (
+                      <p className="p-2 text-center text-muted-foreground">
+                        No matching records found.
+                      </p>
+                    ) : (
+                      <>
+                        {visibleSearchResults.projects.length > 0 && (
+                          <div>
+                            <p className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                              Projects
+                            </p>
+                            {visibleSearchResults.projects.map((p) => (
+                              <Link
+                                key={p.id}
+                                href={`/projects/${p.id}`}
+                                onClick={() => setSearchOpen(false)}
+                                className="flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-muted"
+                              >
+                                <span className="font-medium text-foreground">
+                                  {p.client?.businessName || p.title}
+                                </span>
+                                <span className="text-[11px] text-muted-foreground">{p.title}</span>
+                              </Link>
+                            ))}
+                          </div>
+                        )}
+                        {visibleSearchResults.assets.length > 0 && (
+                          <div>
+                            <p className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                              Media &amp; Assets
+                            </p>
+                            {visibleSearchResults.assets.map((a) => (
+                              <Link
+                                key={a.id}
+                                href={`/projects/${a.projectId}`}
+                                onClick={() => setSearchOpen(false)}
+                                className="flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-muted"
+                              >
+                                <span className="font-medium">{a.title}</span>
+                                <Badge variant="neutral">{a.category}</Badge>
+                              </Link>
+                            ))}
+                          </div>
+                        )}
+                        {visibleSearchResults.prompts.length > 0 && (
+                          <div>
+                            <p className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                              Prompts
+                            </p>
+                            {visibleSearchResults.prompts.map((pr) => (
+                              <Link
+                                key={pr.id}
+                                href={`/projects/${pr.projectId}`}
+                                onClick={() => setSearchOpen(false)}
+                                className="flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-muted"
+                              >
+                                <span className="flex items-center gap-1.5 font-medium">
+                                  <Sparkles className="h-3 w-3 text-[#592CE5]" />
+                                  {pr.title}
+                                </span>
+                                <span className="text-[11px] text-muted-foreground">{pr.aiTool}</span>
+                              </Link>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </header>
+
+      <main className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 py-6 sm:px-6 lg:px-8">
+        {children}
+      </main>
     </div>
   );
 }
-

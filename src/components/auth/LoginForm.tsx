@@ -47,23 +47,41 @@ export function LoginForm({ previewMode, schemaMissing = false }: LoginFormProps
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.28, ease: "easeOut" }}
-      className="w-full max-w-[420px] space-y-5"
+      initial={{ opacity: 0, y: 14, scale: 0.985 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+      className="w-full max-w-[400px] space-y-5"
     >
-      <div className="rounded-3xl border border-border bg-surface/95 p-8 shadow-xl backdrop-blur-md">
-        <div className="mb-7 flex flex-col items-start gap-4">
+      <div className="relative overflow-hidden rounded-3xl border border-white/60 bg-surface/85 p-7 shadow-2xl shadow-[#3E346F]/15 ring-1 ring-inset ring-white/50 backdrop-blur-2xl dark:border-white/10 dark:bg-[#191427]/85 dark:ring-white/8 dark:shadow-black/60">
+        <div className="relative mb-6 h-28 overflow-hidden rounded-2xl border border-border/70">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/images/login-ambient.jpg"
+            alt="DATAI2I Studio"
+            className="h-full w-full object-cover"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#110E1B]/80 via-[#15121F]/25 to-transparent" />
+          <span className="absolute bottom-2.5 left-3 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#15121F]/70 px-2.5 py-0.5 text-[10px] font-medium tracking-wide text-white/90 backdrop-blur-md">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#D5FA73]" />
+            Studio Portal Access
+          </span>
+        </div>
+        <motion.div
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.28, delay: 0.06 }}
+          className="relative mb-6 flex flex-col items-start gap-3"
+        >
           <DataI2ILogo />
           <div>
             <h1 className="font-display text-2xl font-bold tracking-tight text-foreground">
               Sign in to DATAI2I
             </h1>
             <p className="mt-1 text-xs text-muted-foreground">
-              Authorized access only. Your workspace opens automatically based on your assigned role.
+              Enter your invited credentials to open your workspace.
             </p>
           </div>
-        </div>
+        </motion.div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
@@ -119,15 +137,11 @@ export function LoginForm({ previewMode, schemaMissing = false }: LoginFormProps
             </div>
           )}
 
-          <Button type="submit" disabled={loading} className="h-10 w-full justify-between px-4">
-            <span>{loading ? "Verifying access..." : "Sign In"}</span>
+          <Button type="submit" disabled={loading} className="h-11 w-full justify-between rounded-xl px-4">
+            <span>{loading ? "Signing in..." : "Sign In"}</span>
             <ArrowRight className="h-4 w-4" />
           </Button>
         </form>
-
-        <p className="mt-6 border-t border-border pt-4 text-[11px] leading-relaxed text-muted-foreground">
-          Invitation-only platform. Contact your SME administrator to approve your email or reset access.
-        </p>
       </div>
 
       {schemaMissing && (
@@ -138,8 +152,8 @@ export function LoginForm({ previewMode, schemaMissing = false }: LoginFormProps
           <p className="mt-1 text-[11px] leading-relaxed opacity-90">
             Your Supabase project is connected, but the schema tables have not been created yet.
             Run <code>supabase/ALL_IN_ONE_SETUP.sql</code> in the Supabase SQL Editor, then run{" "}
-            <code>node scripts/seed-supabase.mjs</code> to create your initial SME, Art Director,
-            Team, and Client accounts.
+            <code>node scripts/seed-supabase.mjs</code> to create your initial Art Director and
+            Team Member accounts.
           </p>
         </div>
       )}
@@ -152,16 +166,14 @@ export function LoginForm({ previewMode, schemaMissing = false }: LoginFormProps
           <p className="mt-1 text-[11px] leading-relaxed opacity-90">
             <code>NEXT_PUBLIC_SUPABASE_URL</code> and <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code>{" "}
             are not configured in <code>.env.local</code>. Authentication &amp; role isolation run
-            against the local preview database until Supabase credentials are provided.
+            against the local preview store until Supabase credentials are provided.
           </p>
           <div className="mt-2.5 grid grid-cols-1 gap-1 rounded-xl bg-white/70 p-2.5 font-mono text-[11px] dark:bg-[#15121F]/60">
-            <div>SME: sme@datai2i.com</div>
+            <div>Art Director Admin: sme@datai2i.com</div>
             <div>Art Director: hemavathi@gmail.com</div>
             <div>Team (Content): arjun@datai2i.com</div>
             <div>Team (Web Dev): meera@datai2i.com</div>
             <div>Team (Marketing): kabir@datai2i.com</div>
-            <div>Client: client@aurabotanics.com</div>
-            <div className="pt-1 text-muted-foreground">Password: DataI2I@2026</div>
           </div>
         </div>
       )}

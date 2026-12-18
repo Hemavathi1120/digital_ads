@@ -5,7 +5,7 @@ import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export async function POST(request: Request) {
-  const auth = await requireApiUser(["sme", "art_director", "team_member"]);
+  const auth = await requireApiUser(["art_director", "team_member"]);
   if (!auth.ok) return auth.response;
 
   try {
@@ -74,12 +74,10 @@ export async function POST(request: Request) {
       if (error) {
         return NextResponse.json({ error: error.message }, { status: 400 });
       }
-      const { data: signed } = await supabase.storage
-        .from(bucket)
-        .createSignedUrl(storagePath, 60 * 60 * 24 * 7);
+      const permanentUrl = `/api/storage/file?bucket=${encodeURIComponent(bucket)}&path=${encodeURIComponent(storagePath)}`;
 
       return NextResponse.json({
-        url: signed?.signedUrl ?? storagePath,
+        url: permanentUrl,
         storagePath,
         name: file.name,
         mimeType: file.type,

@@ -1,9 +1,10 @@
 import { cookies } from "next/headers";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { verifySessionToken } from "./crypto";
 import { getPreviewDb } from "@/lib/data/preview-store";
-import { Profile, RoleKey } from "@/types/domain";
+import { DepartmentKey, Profile, RoleKey } from "@/types/domain";
 
 export const PREVIEW_COOKIE_NAME = "datai2i_preview_session";
 
@@ -12,14 +13,35 @@ export interface AuthSessionResult {
   mode: "supabase" | "preview";
 }
 
-function mapSupabaseProfile(row: Record<string, unknown>, clientId?: string | null): Profile {
+function normalizeRoleKey(raw: string): RoleKey | null {
+  if (raw === "art_director" || raw === "sme") return "art_director";
+  if (raw === "team_member") return "team_member";
+  return null;
+}
+
+function mapSupabaseProfile(
+  row: Record<string, unknown>,
+  departmentKeys: DepartmentKey[],
+  clientId?: string | null
+): Profile | null {
+  const roleKey = normalizeRoleKey(String(row.role_key || ""));
+  if (!roleKey) return null;
+  const legacyDept = (row.department_key as DepartmentKey | null) ?? null;
+  const normalizedDepts =
+    departmentKeys.length > 0
+      ? departmentKeys
+      : legacyDept
+      ? [legacyDept]
+      : [];
+
   return {
     id: String(row.id),
     email: String(row.email),
     fullName: String(row.full_name || row.email),
     avatarUrl: (row.avatar_url as string | null) ?? null,
-    roleKey: row.role_key as RoleKey,
-    departmentKey: (row.department_key as Profile["departmentKey"]) ?? null,
+    roleKey,
+    departmentKey: normalizedDepts[0] ?? legacyDept,
+    departmentKeys: normalizedDepts,
     isApproved: Boolean(row.is_approved),
     isActive: Boolean(row.is_active),
     clientId: clientId ?? null,
@@ -40,7 +62,8 @@ export async function getAuthenticatedSession(): Promise<AuthSessionResult | nul
     } = await supabase.auth.getUser();
     if (error || !user) return null;
 
-    const { data: profileRow, error: profileErr } = await supabase
+    const dbClient = createSupabaseAdminClient() ?? supabase;
+    const { data: profileRow, error: profileErr } = await dbClient
       .from("profiles")
       .select("*")
       .eq("id", user.id)
@@ -49,19 +72,18 @@ export async function getAuthenticatedSession(): Promise<AuthSessionResult | nul
     if (profileErr || !profileRow) return null;
     if (!profileRow.is_approved || !profileRow.is_active) return null;
 
-    let clientId: string | null = null;
-    if (profileRow.role_key === "client") {
-      const { data: cm } = await supabase
-        .from("client_members")
-        .select("client_id")
-        .eq("user_id", user.id)
-        .limit(1)
-        .maybeSingle();
-      clientId = cm?.client_id ?? null;
-    }
+    const { data: deptRows } = await dbClient
+      .from("user_departments")
+      .select("department_key")
+      .eq("user_id", user.id);
+
+    const deptKeys = (deptRows ?? []).map((r) => r.department_key as DepartmentKey);
+
+    const mapped = mapSupabaseProfile(profileRow as Record<string, unknown>, deptKeys, null);
+    if (!mapped) return null;
 
     return {
-      user: mapSupabaseProfile(profileRow as Record<string, unknown>, clientId),
+      user: mapped,
       mode: "supabase",
     };
   }
@@ -77,8 +99,15 @@ export async function getAuthenticatedSession(): Promise<AuthSessionResult | nul
   if (!profile || !profile.isApproved || !profile.isActive) return null;
 
   return {
-    user: profile,
+    user: {
+      ...profile,
+      departmentKeys:
+        profile.departmentKeys?.length > 0
+          ? profile.departmentKeys
+          : profile.departmentKey
+          ? [profile.departmentKey]
+          : [],
+    },
     mode: "preview",
   };
 }
-

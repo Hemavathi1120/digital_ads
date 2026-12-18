@@ -2,11 +2,13 @@ import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth/guards";
 import { createReportRecord } from "@/lib/data/repository";
 
+import { DepartmentKey } from "@/types/domain";
+
 export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireApiUser(["sme", "art_director", "team_member"]);
+  const auth = await requireApiUser(["art_director", "team_member"]);
   if (!auth.ok) return auth.response;
   const { id } = await context.params;
 
@@ -18,6 +20,8 @@ export async function POST(
       reportUrl?: string | null;
       summary?: string;
       isClientVisible?: boolean;
+      workItemId?: string | null;
+      departmentKey?: DepartmentKey | null;
     };
     if (!body.title?.trim() || !body.platform?.trim()) {
       return NextResponse.json({ error: "Title and platform are required" }, { status: 400 });
@@ -29,6 +33,8 @@ export async function POST(
       reportUrl: body.reportUrl ?? null,
       summary: body.summary ?? "",
       isClientVisible: Boolean(body.isClientVisible),
+      workItemId: body.workItemId ?? null,
+      departmentKey: body.departmentKey ?? null,
     });
     return NextResponse.json({ report }, { status: 201 });
   } catch (err) {

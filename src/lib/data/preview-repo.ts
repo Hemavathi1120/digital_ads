@@ -3,61 +3,191 @@ import { emitPreviewChange, getPreviewDb } from "./preview-store";
 import { hashPassword } from "@/lib/auth/crypto";
 import {
   ActivityLog,
-  ApprovalRecord,
   ApprovedUserInvitation,
   AssetCategory,
   AssetItem,
   Client,
   ClientFileRef,
+  ClientPublicationStatus,
   CommentItem,
   Deliverable,
   DeliverableVersion,
   DepartmentKey,
+  EnrichedClient,
   EnrichedProject,
+  EnrichedWorkItem,
   NotificationItem,
   Profile,
+  Project,
   ProjectDetailSnapshot,
   ProjectPriority,
   ProjectStatus,
   PromptRecord,
+  RecommendedTeamMember,
+  RepeatReusedContext,
   ReportItem,
   ReviewItem,
   RoleKey,
   ServiceItem,
   TaskItem,
   TaskStatus,
+  WorkItem,
   WorkspaceSnapshot,
 } from "@/types/domain";
 
-function enrichProjects(projects = getPreviewDb().projects): EnrichedProject[] {
+function userDepartments(user: Profile): DepartmentKey[] {
+  if (user.departmentKeys?.length > 0) return user.departmentKeys;
+  return user.departmentKey ? [user.departmentKey] : [];
+}
+
+function enrichClients(clients = getPreviewDb().clients): EnrichedClient[] {
   const db = getPreviewDb();
+  return clients.map((c) => ({
+    ...c,
+    responsibleArtDirector: c.responsibleArtDirectorId
+      ? db.profiles.find((p) => p.id === c.responsibleArtDirectorId) ?? null
+      : null,
+  }));
+}
+
+function enrichWorkItems(items = getPreviewDb().workItems): EnrichedWorkItem[] {
+  const db = getPreviewDb();
+  return items.map((w) => {
+    const client = db.clients.find((c) => c.id === w.clientId) ?? null;
+    const project = db.projects.find((p) => p.id === w.projectId) ?? null;
+    const owner = w.ownerId ? db.profiles.find((u) => u.id === w.ownerId) ?? null : null;
+    const collaborators = w.collaboratorIds
+      .map((id) => db.profiles.find((u) => u.id === id))
+      .filter((u): u is Profile => Boolean(u));
+    const services = w.serviceIds
+      .map((id) => db.services.find((s) => s.id === id))
+      .filter((s): s is ServiceItem => Boolean(s));
+    const responsibleArtDirector = project?.responsibleArtDirectorId
+      ? db.profiles.find((u) => u.id === project.responsibleArtDirectorId) ?? null
+      : null;
+    return {
+      ...w,
+      owner,
+      collaborators,
+      services,
+      clientName: client?.businessName ?? "Client",
+      projectTitle: project?.title ?? "Project",
+      responsibleArtDirector,
+      clientBrief: client
+        ? {
+            contactPerson: client.contactPerson,
+            website: client.website,
+            logoUrl: client.logoUrl,
+            requirements: client.requirements,
+            additionalInstructions: client.additionalInstructions,
+            brandAssets: client.brandAssets,
+            referenceFiles: client.referenceFiles,
+          }
+        : null,
+    };
+  });
+}
+
+function enrichProjects(
+  projects = getPreviewDb().projects,
+  visibleWorkItems?: EnrichedWorkItem[]
+): EnrichedProject[] {
+  const db = getPreviewDb();
+  const allClients = enrichClients(db.clients);
+  const allWork = visibleWorkItems ?? enrichWorkItems(db.workItems);
   return projects.map((p) => {
-    const client = db.clients.find((c) => c.id === p.clientId) ?? null;
-    const owner = p.ownerId ? db.profiles.find((u) => u.id === p.ownerId) ?? null : null;
+    const client = allClients.find((c) => c.id === p.clientId) ?? null;
+    const responsibleArtDirector = p.responsibleArtDirectorId
+      ? db.profiles.find((u) => u.id === p.responsibleArtDirectorId) ?? null
+      : null;
+    const owner = p.ownerId
+      ? db.profiles.find((u) => u.id === p.ownerId) ?? null
+      : null;
     const collaborators = p.collaboratorIds
       .map((id) => db.profiles.find((u) => u.id === id))
       .filter((u): u is Profile => Boolean(u));
     const services = p.serviceIds
       .map((id) => db.services.find((s) => s.id === id))
       .filter((s): s is ServiceItem => Boolean(s));
-    return { ...p, client, owner, collaborators, services };
+    const departments = db.projectDepartments.filter((d) => d.projectId === p.id);
+    const workItems = allWork.filter((w) => w.projectId === p.id);
+    return {
+      ...p,
+      client,
+      owner,
+      responsibleArtDirector,
+      collaborators,
+      services,
+      departments,
+      workItems,
+    };
   });
 }
 
-function canAccessClient(user: Profile, client: Client): boolean {
-  if (user.roleKey === "sme" || user.roleKey === "art_director") return true;
-  if (user.roleKey === "client") {
-    return client.assignedMemberIds.includes(user.id) || user.clientId === client.id;
+function recalculateProjectRollup(projectId: string) {
+  const db = getPreviewDb();
+  const project = db.projects.find((p) => p.id === projectId);
+  if (!project) return;
+  const publishedItems = db.workItems.filter(
+    (w) => w.projectId === projectId && w.isPublished
+  );
+  if (publishedItems.length === 0) return;
+
+  project.progress = Math.round(
+    publishedItems.reduce((sum, w) => sum + w.progress, 0) / publishedItems.length
+  );
+
+  const statuses = publishedItems.map((w) => w.status);
+  if (statuses.every((s) => s === "completed" || s === "client_approved")) {
+    project.status = "completed";
+    project.progress = 100;
+  } else if (statuses.some((s) => s === "sent_to_client")) {
+    project.status = "sent_to_client";
+  } else if (statuses.every((s) => s === "internally_approved" || s === "completed" || s === "client_approved")) {
+    project.status = "internally_approved";
+  } else if (statuses.some((s) => s === "revision_required")) {
+    project.status = "revision_required";
+  } else if (statuses.some((s) => s === "art_director_review" || s === "submitted")) {
+    project.status = "art_director_review";
+  } else if (statuses.some((s) => s === "in_progress")) {
+    project.status = "in_progress";
+  } else if (statuses.some((s) => s === "claimed")) {
+    project.status = "claimed";
+  } else {
+    project.status = "available";
   }
-  return client.assignedMemberIds.includes(user.id);
+  project.updatedAt = new Date().toISOString();
 }
 
-function canEditProject(user: Profile, projectId: string): boolean {
-  if (user.roleKey === "sme" || user.roleKey === "art_director") return true;
+function canAccessClient(user: Profile, client: Client): boolean {
+  if (user.roleKey === "art_director") return true;
+  // Approved team members can view ALL published project briefs regardless of department
+  return client.publicationStatus === "published";
+}
+
+function isResponsibleArtDirectorOrSme(user: Profile, _projectId: string): boolean {
+  return user.roleKey === "art_director" && user.isApproved && user.isActive;
+}
+
+function canEditWorkItem(user: Profile, workItem: WorkItem): boolean {
+  if (isResponsibleArtDirectorOrSme(user, workItem.projectId)) return true;
   if (user.roleKey !== "team_member") return false;
-  const project = getPreviewDb().projects.find((p) => p.id === projectId);
-  if (!project) return false;
-  return project.ownerId === user.id || project.collaboratorIds.includes(user.id);
+  return workItem.ownerId === user.id || workItem.collaboratorIds.includes(user.id);
+}
+
+function canEditProject(user: Profile, projectId: string, workItemId?: string | null): boolean {
+  if (isResponsibleArtDirectorOrSme(user, projectId)) return true;
+  if (user.roleKey !== "team_member") return false;
+  const db = getPreviewDb();
+  const project = db.projects.find((p) => p.id === projectId);
+  if (project && (project.ownerId === user.id || project.collaboratorIds.includes(user.id))) {
+    return true;
+  }
+  if (workItemId) {
+    const wi = db.workItems.find((w) => w.id === workItemId && w.projectId === projectId);
+    return Boolean(wi && canEditWorkItem(user, wi));
+  }
+  return false;
 }
 
 function pushActivity(
@@ -65,13 +195,17 @@ function pushActivity(
   action: string,
   details: string,
   projectId: string | null,
-  clientId: string | null
+  clientId: string | null,
+  workItemId: string | null = null,
+  departmentKey: DepartmentKey | null = null
 ) {
   const db = getPreviewDb();
   const entry: ActivityLog = {
     id: crypto.randomUUID(),
     projectId,
     clientId,
+    workItemId,
+    departmentKey,
     actorId: actor.id,
     actorName: actor.fullName,
     action,
@@ -94,13 +228,15 @@ function pushNotification(
   message: string,
   type: NotificationItem["type"],
   projectId: string | null,
-  link: string | null
+  link: string | null,
+  workItemId: string | null = null
 ) {
   const db = getPreviewDb();
   db.notifications.unshift({
     id: crypto.randomUUID(),
     userId,
     projectId,
+    workItemId,
     title,
     message,
     type,
@@ -112,19 +248,39 @@ function pushNotification(
 
 export function previewGetWorkspaceSnapshot(user: Profile): WorkspaceSnapshot {
   const db = getPreviewDb();
-  const authorizedClients = db.clients.filter((c) => canAccessClient(user, c));
+  const authorizedClients = enrichClients(
+    db.clients.filter(
+      (c) =>
+        canAccessClient(user, c) ||
+        db.projects.some((p) => p.clientId === c.id && p.publicationStatus === "published")
+    )
+  );
   const authorizedClientIds = new Set(authorizedClients.map((c) => c.id));
+
+  const depts = userDepartments(user);
+  const visibleWorkItemsRaw = db.workItems.filter((w) => {
+    if (!authorizedClientIds.has(w.clientId)) return false;
+    if (user.roleKey === "art_director") return true;
+    return w.isPublished;
+  });
+  const workItems = enrichWorkItems(visibleWorkItemsRaw);
+
   const authorizedProjects = enrichProjects(
-    db.projects.filter((p) => authorizedClientIds.has(p.clientId))
+    db.projects.filter(
+      (p) =>
+        authorizedClientIds.has(p.clientId) &&
+        (user.roleKey === "art_director" || p.publicationStatus === "published")
+    ),
+    workItems
   );
   const authorizedProjectIds = new Set(authorizedProjects.map((p) => p.id));
 
-  const profiles =
-    user.roleKey === "client"
-      ? db.profiles.filter((p) => p.id === user.id)
-      : db.profiles;
+  const profiles = db.profiles.map((p) => ({
+    ...p,
+    departmentKeys: userDepartments(p),
+  }));
 
-  const invitations = user.roleKey === "sme" ? db.invitations : [];
+  const invitations = user.roleKey === "art_director" ? db.invitations : [];
 
   const notifications = db.notifications
     .filter((n) => n.userId === user.id)
@@ -132,30 +288,21 @@ export function previewGetWorkspaceSnapshot(user: Profile): WorkspaceSnapshot {
 
   const activityLogs = db.activityLogs
     .filter((a) => {
-      if (user.roleKey === "sme" || user.roleKey === "art_director") return true;
-      if (user.roleKey === "client") {
-        return (
-          a.projectId !== null &&
-          authorizedProjectIds.has(a.projectId) &&
-          ["forwarded_to_client", "client_approved", "client_requested_revision", "created_project"].includes(a.action)
-        );
-      }
-      return (
-        (a.projectId && authorizedProjectIds.has(a.projectId)) ||
-        (a.clientId && authorizedClientIds.has(a.clientId))
-      );
+      if (user.roleKey === "art_director") return true;
+      return !a.projectId || authorizedProjectIds.has(a.projectId);
     })
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   return {
     mode: "preview",
-    currentUser: user,
+    currentUser: { ...user, departmentKeys: depts },
     profiles,
     invitations,
     departments: db.departments,
     services: db.services,
     clients: authorizedClients,
     projects: authorizedProjects,
+    workItems,
     notifications,
     activityLogs,
   };
@@ -169,96 +316,473 @@ export function previewGetProjectDetail(
   const project = db.projects.find((p) => p.id === projectId);
   if (!project) return null;
   const client = db.clients.find((c) => c.id === project.clientId);
-  if (!client || !canAccessClient(user, client)) return null;
+  if (!client) return null;
+  if (user.roleKey !== "art_director" && project.publicationStatus !== "published") {
+    return null;
+  }
 
-  const [enriched] = enrichProjects([project]);
-  const isClient = user.roleKey === "client";
+  const visibleWorkItems = enrichWorkItems(
+    db.workItems.filter((w) => w.projectId === projectId)
+  );
 
-  const deliverables = db.deliverables
-    .filter((d) => d.projectId === projectId)
-    .filter((d) => !isClient || d.status === "sent_to_client" || d.status === "client_approved");
+  const [enriched] = enrichProjects([project], visibleWorkItems);
 
-  const assets = db.assets
-    .filter((a) => a.projectId === projectId)
-    .filter((a) => !isClient || a.isClientVisible);
-
+  const deliverables = db.deliverables.filter((d) => d.projectId === projectId);
+  const assets = db.assets.filter((a) => a.projectId === projectId);
+  const prompts = db.prompts.filter((p) => p.projectId === projectId);
+  const tasks = db.tasks.filter((t) => t.projectId === projectId);
   const comments = db.comments
     .filter((c) => c.projectId === projectId)
-    .filter((c) => !isClient || !c.isInternal)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-
-  const reports = db.reports
-    .filter((r) => r.projectId === projectId)
-    .filter((r) => !isClient || r.isClientVisible);
-
+  const reports = db.reports.filter((r) => r.projectId === projectId);
   const approvals = db.approvals
     .filter((a) => a.projectId === projectId)
-    .filter((a) => !isClient || a.stage === "sme_forward" || a.stage === "client")
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-
   const activityLogs = db.activityLogs
     .filter((l) => l.projectId === projectId)
-    .filter(
-      (l) =>
-        !isClient ||
-        ["forwarded_to_client", "client_approved", "client_requested_revision", "created_project"].includes(l.action)
-    )
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   return {
     project: enriched,
-    tasks: isClient ? [] : db.tasks.filter((t) => t.projectId === projectId),
+    tasks,
     assets,
-    prompts: isClient ? [] : db.prompts.filter((p) => p.projectId === projectId),
+    prompts,
     deliverables,
     comments,
-    reviews: isClient
-      ? []
-      : db.reviews
-          .filter((r) => r.projectId === projectId)
-          .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    reviews: db.reviews
+      .filter((r) => r.projectId === projectId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     approvals,
     reports,
     activityLogs,
   };
 }
 
+// Atomic Art Director claim on a published client brief
+export function previewClaimClientResponsibility(
+  clientId: string,
+  user: Profile
+): EnrichedClient {
+  if (user.roleKey !== "art_director") {
+    throw new Error("Only an approved Art Director can claim client responsibility");
+  }
+  const db = getPreviewDb();
+  const client = db.clients.find((c) => c.id === clientId);
+  if (!client) throw new Error("Client brief not found");
+  if (client.publicationStatus !== "published") {
+    throw new Error("Client brief has not been published by the SME yet");
+  }
+  if (client.responsibleArtDirectorId !== null) {
+    throw new Error("CONFLICT: Another Art Director has already claimed responsibility for this client");
+  }
+
+  const ts = new Date().toISOString();
+  client.responsibleArtDirectorId = user.id;
+  client.artDirectorClaimedAt = ts;
+  client.updatedAt = ts;
+
+  const project = db.projects.find((p) => p.clientId === client.id);
+  if (project) {
+    project.responsibleArtDirectorId = user.id;
+    project.artDirectorClaimedAt = ts;
+    if (project.status === "available") project.status = "claimed";
+    project.progress = Math.max(project.progress, 15);
+    project.updatedAt = ts;
+    project.lastActivityAt = ts;
+  }
+
+  pushActivity(
+    user,
+    "claimed_client_responsibility",
+    `${user.fullName} claimed Art Director responsibility for "${client.businessName}"`,
+    project?.id ?? null,
+    client.id
+  );
+
+  emitPreviewChange("client_claimed");
+  return enrichClients([client])[0];
+}
+
+export function previewSmeTransferClientOwnership(
+  actor: Profile,
+  clientId: string,
+  newArtDirectorId: string | null
+): EnrichedClient {
+  if (actor.roleKey !== "art_director") {
+    throw new Error("Only an Art Director can release or transfer ownership");
+  }
+  const db = getPreviewDb();
+  const client = db.clients.find((c) => c.id === clientId);
+  if (!client) throw new Error("Client not found");
+
+  const ts = new Date().toISOString();
+  client.responsibleArtDirectorId = newArtDirectorId;
+  client.artDirectorClaimedAt = newArtDirectorId ? ts : null;
+  client.updatedAt = ts;
+
+  const project = db.projects.find((p) => p.clientId === clientId);
+  if (project) {
+    project.responsibleArtDirectorId = newArtDirectorId;
+    project.artDirectorClaimedAt = newArtDirectorId ? ts : null;
+    project.updatedAt = ts;
+  }
+
+  const targetAd = newArtDirectorId
+    ? db.profiles.find((p) => p.id === newArtDirectorId)
+    : null;
+  pushActivity(
+    actor,
+    newArtDirectorId ? "transferred_art_director" : "released_art_director",
+    newArtDirectorId
+      ? `Transferred Art Director responsibility on "${client.businessName}" to ${targetAd?.fullName ?? "Art Director"}`
+      : `Released Art Director responsibility on "${client.businessName}" back to Available Clients`,
+    project?.id ?? null,
+    client.id
+  );
+
+  if (targetAd) {
+    pushNotification(
+      targetAd.id,
+      "Client Ownership Assigned",
+      `${actor.fullName} assigned "${client.businessName}" to you.`,
+      "info",
+      project?.id ?? null,
+      project ? `/projects/${project.id}` : "/art-director"
+    );
+  }
+
+  emitPreviewChange("client_ownership_updated");
+  return enrichClients([client])[0];
+}
+
+// Art Director configures departments and publishes work items ONLY to selected departments
+export function previewConfigureProjectDepartments(
+  projectId: string,
+  user: Profile,
+  input: {
+    departments: Array<{
+      departmentKey: DepartmentKey;
+      instructions: string;
+      expectedDeliverables: string;
+      deadline: string | null;
+      serviceIds: string[];
+      workTitle?: string;
+    }>;
+    publishWork: boolean;
+  }
+): EnrichedProject {
+  const db = getPreviewDb();
+  const project = db.projects.find((p) => p.id === projectId);
+  if (!project) throw new Error("Project not found");
+  if (!isResponsibleArtDirectorOrSme(user, projectId)) {
+    throw new Error("Only the responsible Art Director or SME can configure project departments");
+  }
+
+  const ts = new Date().toISOString();
+  const selectedKeys = new Set(input.departments.map((d) => d.departmentKey));
+
+  // Track additions/removals for activity log
+  const existingKeys = new Set(
+    db.projectDepartments
+      .filter((d) => d.projectId === projectId)
+      .map((d) => d.departmentKey)
+  );
+  const removedKeys = Array.from(existingKeys).filter((k) => !selectedKeys.has(k));
+
+  // Remove unselected departments (and unpublished work items of unselected departments)
+  db.projectDepartments = db.projectDepartments.filter(
+    (d) => !(d.projectId === projectId && !selectedKeys.has(d.departmentKey))
+  );
+  db.workItems = db.workItems.filter(
+    (w) => !(w.projectId === projectId && !selectedKeys.has(w.departmentKey) && !w.ownerId)
+  );
+
+  for (const cfg of input.departments) {
+    let pd = db.projectDepartments.find(
+      (d) => d.projectId === projectId && d.departmentKey === cfg.departmentKey
+    );
+    if (!pd) {
+      pd = {
+        id: crypto.randomUUID(),
+        projectId,
+        clientId: project.clientId,
+        departmentKey: cfg.departmentKey,
+        instructions: cfg.instructions,
+        expectedDeliverables: cfg.expectedDeliverables,
+        deadline: cfg.deadline,
+        serviceIds: cfg.serviceIds,
+        isPublished: input.publishWork,
+        publishedAt: input.publishWork ? ts : null,
+        createdAt: ts,
+        updatedAt: ts,
+      };
+      db.projectDepartments.push(pd);
+    } else {
+      pd.instructions = cfg.instructions;
+      pd.expectedDeliverables = cfg.expectedDeliverables;
+      pd.deadline = cfg.deadline;
+      pd.serviceIds = cfg.serviceIds;
+      if (input.publishWork && !pd.isPublished) {
+        pd.isPublished = true;
+        pd.publishedAt = ts;
+      }
+      pd.updatedAt = ts;
+    }
+
+    let wi = db.workItems.find(
+      (w) => w.projectId === projectId && w.departmentKey === cfg.departmentKey
+    );
+    const defaultTitle =
+      cfg.workTitle?.trim() ||
+      `${project.title.split("—")[0].trim()} — ${cfg.departmentKey.replace("_", " ")} Deliverables`;
+
+    if (!wi) {
+      wi = {
+        id: crypto.randomUUID(),
+        projectId,
+        clientId: project.clientId,
+        departmentKey: cfg.departmentKey,
+        title: defaultTitle,
+        instructions: cfg.instructions,
+        expectedDeliverables: cfg.expectedDeliverables,
+        serviceIds: cfg.serviceIds,
+        priority: project.priority,
+        deadline: cfg.deadline || project.deadline,
+        status: "available",
+        progress: 10,
+        ownerId: null,
+        claimedAt: null,
+        collaboratorIds: [],
+        blockingReason: null,
+        isPublished: input.publishWork,
+        publishedAt: input.publishWork ? ts : null,
+        lastActivityAt: ts,
+        createdAt: ts,
+        updatedAt: ts,
+      };
+      db.workItems.push(wi);
+    } else {
+      if (cfg.workTitle?.trim()) wi.title = cfg.workTitle.trim();
+      wi.instructions = cfg.instructions;
+      wi.expectedDeliverables = cfg.expectedDeliverables;
+      wi.serviceIds = cfg.serviceIds;
+      wi.deadline = cfg.deadline || wi.deadline;
+      if (input.publishWork && !wi.isPublished) {
+        wi.isPublished = true;
+        wi.publishedAt = ts;
+      }
+      wi.updatedAt = ts;
+    }
+  }
+
+  project.serviceIds = Array.from(
+    new Set(input.departments.flatMap((d) => d.serviceIds))
+  );
+  if (input.publishWork && !project.workPublishedAt) {
+    project.workPublishedAt = ts;
+  }
+  recalculateProjectRollup(projectId);
+
+  const deptListText = Array.from(selectedKeys)
+    .map((k) => k.replace("_", " "))
+    .join(", ");
+  pushActivity(
+    user,
+    input.publishWork ? "published_departmental_work" : "configured_departments",
+    `${input.publishWork ? "Published work" : "Configured departments"} (${deptListText})${
+      removedKeys.length ? `; removed ${removedKeys.join(", ")}` : ""
+    }`,
+    projectId,
+    project.clientId
+  );
+
+  if (input.publishWork) {
+    // Notify ONLY approved team members belonging to the selected departments
+    for (const member of db.profiles.filter((p) => p.roleKey === "team_member" && p.isActive)) {
+      const mDepts = userDepartments(member);
+      if (mDepts.some((dk) => selectedKeys.has(dk))) {
+        pushNotification(
+          member.id,
+          "New Department Work Published",
+          `${user.fullName} published work for "${project.title}" in your department.`,
+          "info",
+          projectId,
+          `/team`
+        );
+      }
+    }
+  }
+
+  emitPreviewChange("departments_configured");
+  return enrichProjects([project])[0];
+}
+
+// Atomic Team Member Claim on a specific departmental Work Item
+export function previewClaimWorkItem(workItemId: string, user: Profile): EnrichedWorkItem {
+  if (user.roleKey !== "team_member") {
+    throw new Error("Only approved Team Members can claim departmental work items");
+  }
+  const db = getPreviewDb();
+  const wi = db.workItems.find((w) => w.id === workItemId);
+  if (!wi) throw new Error("Work item not found");
+  if (!wi.isPublished) throw new Error("Work item is not published yet");
+
+  const depts = userDepartments(user);
+  if (!depts.includes(wi.departmentKey)) {
+    throw new Error("Forbidden: You do not belong to the required department for this work item");
+  }
+  if (wi.status !== "available" || wi.ownerId !== null) {
+    throw new Error("CONFLICT: This work item has already been claimed by another team member");
+  }
+
+  const ts = new Date().toISOString();
+  wi.ownerId = user.id;
+  wi.status = "claimed";
+  wi.claimedAt = ts;
+  wi.progress = Math.max(wi.progress, 15);
+  wi.updatedAt = ts;
+  wi.lastActivityAt = ts;
+
+  recalculateProjectRollup(wi.projectId);
+
+  pushActivity(
+    user,
+    "claimed_work_item",
+    `${user.fullName} claimed "${wi.title}" (${wi.departmentKey.replace("_", " ")})`,
+    wi.projectId,
+    wi.clientId,
+    wi.id,
+    wi.departmentKey
+  );
+
+  const project = db.projects.find((p) => p.id === wi.projectId);
+  if (project?.responsibleArtDirectorId) {
+    pushNotification(
+      project.responsibleArtDirectorId,
+      "Work Item Claimed",
+      `${user.fullName} claimed "${wi.title}".`,
+      "info",
+      wi.projectId,
+      `/projects/${wi.projectId}`,
+      wi.id
+    );
+  }
+
+  emitPreviewChange("work_item_claimed");
+  return enrichWorkItems([wi])[0];
+}
+
+export function previewUpdateWorkItem(
+  workItemId: string,
+  user: Profile,
+  patch: {
+    status?: ProjectStatus;
+    progress?: number;
+    blockingReason?: string | null;
+    ownerId?: string | null;
+    collaboratorIds?: string[];
+  }
+): EnrichedWorkItem {
+  const db = getPreviewDb();
+  const wi = db.workItems.find((w) => w.id === workItemId);
+  if (!wi) throw new Error("Work item not found");
+  if (!canEditWorkItem(user, wi)) {
+    throw new Error("Only the work item owner, authorized collaborators, or responsible Art Director can modify it");
+  }
+
+  const isDirectorOrSme = isResponsibleArtDirectorOrSme(user, wi.projectId);
+  const ts = new Date().toISOString();
+
+  if (patch.ownerId !== undefined && isDirectorOrSme) {
+    wi.ownerId = patch.ownerId;
+    if (!patch.ownerId) {
+      wi.status = "available";
+      wi.claimedAt = null;
+    } else if (wi.status === "available") {
+      wi.status = "claimed";
+      wi.claimedAt = ts;
+      wi.progress = Math.max(wi.progress, 15);
+    }
+    pushActivity(
+      user,
+      patch.ownerId ? "reassigned_work_item" : "released_work_item",
+      patch.ownerId
+        ? `Reassigned "${wi.title}"`
+        : `Released "${wi.title}" back to department marketplace`,
+      wi.projectId,
+      wi.clientId,
+      wi.id,
+      wi.departmentKey
+    );
+  }
+
+  if (patch.collaboratorIds !== undefined && isDirectorOrSme) {
+    wi.collaboratorIds = patch.collaboratorIds.filter((id) => id !== wi.ownerId);
+  }
+
+  if (patch.status !== undefined) {
+    wi.status = patch.status;
+    if (patch.status === "in_progress" && wi.progress < 35) wi.progress = 35;
+    pushActivity(
+      user,
+      "work_status_changed",
+      `Updated "${wi.title}" to ${patch.status.replace(/_/g, " ")}`,
+      wi.projectId,
+      wi.clientId,
+      wi.id,
+      wi.departmentKey
+    );
+  }
+
+  if (patch.progress !== undefined) {
+    wi.progress = Math.min(100, Math.max(0, Math.round(patch.progress)));
+  }
+  if (patch.blockingReason !== undefined) {
+    wi.blockingReason = patch.blockingReason || null;
+  }
+
+  wi.updatedAt = ts;
+  wi.lastActivityAt = ts;
+  recalculateProjectRollup(wi.projectId);
+  emitPreviewChange("work_item_updated");
+  return enrichWorkItems([wi])[0];
+}
+
 export function previewClaimProject(projectId: string, user: Profile): EnrichedProject {
-  if (user.roleKey === "client") {
-    throw new Error("Clients cannot claim projects");
+  if (user.roleKey !== "team_member" && user.roleKey !== "art_director") {
+    throw new Error("Only approved team members can claim projects");
   }
   const db = getPreviewDb();
   const project = db.projects.find((p) => p.id === projectId);
   if (!project) throw new Error("Project not found");
-  const client = db.clients.find((c) => c.id === project.clientId);
-  if (!client || !canAccessClient(user, client)) {
-    throw new Error("You are not authorized for this client");
+  if (project.publicationStatus !== "published") {
+    throw new Error("Project is still a draft and not available to claim");
   }
-  // Atomic check-and-set in Node single-threaded execution
-  if (project.status !== "available" || project.ownerId !== null) {
-    throw new Error("CONFLICT: This project has already been claimed by another member");
+  if (project.ownerId !== null || project.status !== "available") {
+    throw new Error("CONFLICT: This project has already been claimed by another team member");
   }
+
   const ts = new Date().toISOString();
   project.ownerId = user.id;
-  project.status = "claimed";
   project.claimedAt = ts;
-  project.progress = Math.max(project.progress, 15);
+  project.status = "claimed";
+  project.progress = Math.max(project.progress, 25);
   project.updatedAt = ts;
   project.lastActivityAt = ts;
 
   pushActivity(
     user,
     "claimed_project",
-    `${user.fullName} claimed "${project.title}"`,
+    `${user.fullName} took responsibility for "${project.title}"`,
     project.id,
     project.clientId
   );
 
-  for (const ad of db.profiles.filter((p) => p.roleKey === "art_director" && p.isActive)) {
+  for (const ad of db.profiles.filter((p) => p.roleKey === "art_director" && p.isActive && p.id !== user.id)) {
     pushNotification(
       ad.id,
       "Project Claimed",
-      `${user.fullName} claimed "${project.title}"`,
+      `${user.fullName} took responsibility for "${project.title}".`,
       "info",
       project.id,
       `/projects/${project.id}`
@@ -273,6 +797,9 @@ export function previewUpdateProject(
   projectId: string,
   user: Profile,
   patch: {
+    title?: string;
+    requirements?: string;
+    additionalInstructions?: string;
     status?: ProjectStatus;
     progress?: number;
     blockingReason?: string | null;
@@ -280,38 +807,52 @@ export function previewUpdateProject(
     collaboratorIds?: string[];
     priority?: ProjectPriority;
     deadline?: string | null;
+    clientFeedback?: string | null;
+    publicationStatus?: ClientPublicationStatus;
+    preferredDepartments?: DepartmentKey[];
   }
 ): EnrichedProject {
   const db = getPreviewDb();
   const project = db.projects.find((p) => p.id === projectId);
   if (!project) throw new Error("Project not found");
   if (!canEditProject(user, projectId)) {
-    throw new Error("Only the project owner, collaborators, Art Director, or SME can update this project");
+    throw new Error("Forbidden");
   }
+  const ts = new Date().toISOString();
+  const wasDraft = project.publicationStatus === "draft";
 
-  const isDirectorOrSme = user.roleKey === "art_director" || user.roleKey === "sme";
-
-  if (patch.ownerId !== undefined && isDirectorOrSme) {
-    project.ownerId = patch.ownerId;
-    if (patch.ownerId && project.status === "available") {
-      project.status = "claimed";
-      project.claimedAt = new Date().toISOString();
+  if (patch.title !== undefined && user.roleKey === "art_director") {
+    project.title = patch.title.trim();
+  }
+  if (patch.requirements !== undefined && user.roleKey === "art_director") {
+    project.requirements = patch.requirements;
+    project.description = patch.requirements.slice(0, 140);
+  }
+  if (patch.additionalInstructions !== undefined && user.roleKey === "art_director") {
+    project.additionalInstructions = patch.additionalInstructions;
+  }
+  if (patch.publicationStatus !== undefined && user.roleKey === "art_director") {
+    project.publicationStatus = patch.publicationStatus;
+    if (wasDraft && patch.publicationStatus === "published") {
+      project.publishedAt = ts;
+      project.workPublishedAt = ts;
       project.progress = Math.max(project.progress, 15);
-    }
-    if (patch.ownerId) {
-      const targetUser = db.profiles.find((p) => p.id === patch.ownerId);
-      pushActivity(
-        user,
-        "assigned_owner",
-        `Assigned "${project.title}" to ${targetUser?.fullName ?? "team member"}`,
-        project.id,
-        project.clientId
-      );
-      if (targetUser) {
+      const client = db.clients.find((c) => c.id === project.clientId);
+      if (client && client.publicationStatus !== "published") {
+        client.publicationStatus = "published";
+        client.publishedAt = ts;
+        client.updatedAt = ts;
+      }
+      for (const pd of db.projectDepartments.filter((d) => d.projectId === project.id)) {
+        pd.isPublished = true;
+        pd.publishedAt = ts;
+        pd.updatedAt = ts;
+      }
+      for (const member of db.profiles.filter((p) => p.roleKey === "team_member" && p.isActive)) {
         pushNotification(
-          targetUser.id,
-          "Project Assigned",
-          `${user.fullName} assigned "${project.title}" to you.`,
+          member.id,
+          "New Project Published",
+          `${user.fullName} published "${project.title}".`,
           "info",
           project.id,
           `/projects/${project.id}`
@@ -319,55 +860,93 @@ export function previewUpdateProject(
       }
     }
   }
+  if (patch.preferredDepartments !== undefined && user.roleKey === "art_director") {
+    syncPreviewPreferredDepartments(
+      db,
+      project.id,
+      project.clientId,
+      patch.preferredDepartments,
+      project.publicationStatus === "published",
+      ts
+    );
+  }
 
-  if (patch.collaboratorIds !== undefined && isDirectorOrSme) {
-    project.collaboratorIds = patch.collaboratorIds.filter((id) => id !== project.ownerId);
+  if (patch.ownerId !== undefined && user.roleKey === "art_director") {
+    project.ownerId = patch.ownerId || null;
+    project.claimedAt = patch.ownerId ? project.claimedAt ?? ts : null;
+    if (!patch.ownerId) {
+      project.status = "available";
+      project.progress = 15;
+    } else if (project.status === "available") {
+      project.status = "claimed";
+      project.progress = Math.max(project.progress, 25);
+    }
     pushActivity(
       user,
-      "updated_collaborators",
-      `Updated collaborators on "${project.title}"`,
+      patch.ownerId ? "reassigned_project" : "released_project",
+      patch.ownerId ? `Reassigned "${project.title}"` : `Released "${project.title}" back to Available`,
       project.id,
       project.clientId
     );
   }
-
+  if (patch.collaboratorIds !== undefined && user.roleKey === "art_director") {
+    project.collaboratorIds = patch.collaboratorIds;
+  }
   if (patch.status !== undefined) {
-    const allowedTeamStatuses: ProjectStatus[] = ["in_progress", "submitted"];
-    if (!isDirectorOrSme && !allowedTeamStatuses.includes(patch.status)) {
-      throw new Error("Insufficient role to transition to this status");
-    }
     project.status = patch.status;
-    if (patch.status === "in_progress" && project.progress < 30) {
-      project.progress = 30;
-    }
-    pushActivity(
-      user,
-      "status_changed",
-      `Updated "${project.title}" status to ${patch.status.replace(/_/g, " ")}`,
-      project.id,
-      project.clientId
-    );
+    if (patch.status === "completed") project.progress = 100;
+    else if (patch.status === "in_progress" && project.progress < 45) project.progress = 45;
   }
-
-  if (patch.progress !== undefined) {
-    project.progress = Math.min(100, Math.max(0, Math.round(patch.progress)));
+  if (patch.progress !== undefined) project.progress = Math.min(100, Math.max(0, patch.progress));
+  if (patch.blockingReason !== undefined) project.blockingReason = patch.blockingReason;
+  if (patch.priority !== undefined) project.priority = patch.priority;
+  if (patch.deadline !== undefined) project.deadline = patch.deadline;
+  if (patch.clientFeedback?.trim()) {
+    db.comments.push({
+      id: crypto.randomUUID(),
+      projectId,
+      workItemId: null,
+      deliverableId: null,
+      authorId: user.id,
+      body: `[Client Feedback] ${patch.clientFeedback.trim()}`,
+      isInternal: true,
+      createdAt: ts,
+    });
   }
-  if (patch.blockingReason !== undefined) {
-    project.blockingReason = patch.blockingReason || null;
-  }
-  if (patch.priority !== undefined && isDirectorOrSme) {
-    project.priority = patch.priority;
-  }
-  if (patch.deadline !== undefined && isDirectorOrSme) {
-    project.deadline = patch.deadline;
-  }
-
-  project.updatedAt = new Date().toISOString();
-  project.lastActivityAt = project.updatedAt;
+  project.updatedAt = ts;
+  project.lastActivityAt = ts;
   emitPreviewChange("project_updated");
   return enrichProjects([project])[0];
 }
 
+function syncPreviewPreferredDepartments(
+  db: ReturnType<typeof getPreviewDb>,
+  projectId: string,
+  clientId: string,
+  preferredDepartments: DepartmentKey[],
+  isPublished: boolean,
+  ts: string
+) {
+  db.projectDepartments = db.projectDepartments.filter((d) => d.projectId !== projectId);
+  for (const departmentKey of Array.from(new Set(preferredDepartments))) {
+    db.projectDepartments.push({
+      id: crypto.randomUUID(),
+      projectId,
+      clientId,
+      departmentKey,
+      instructions: "",
+      expectedDeliverables: "",
+      deadline: null,
+      serviceIds: [],
+      isPublished,
+      publishedAt: isPublished ? ts : null,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  }
+}
+
+// Art Director Client/Project Creation (Draft or Published)
 export function previewCreateClient(
   user: Profile,
   input: {
@@ -381,14 +960,20 @@ export function previewCreateClient(
     brandAssets?: ClientFileRef[];
     referenceFiles?: ClientFileRef[];
     requirements: string;
+    additionalInstructions?: string;
+    deadline?: string | null;
+    priority?: ProjectPriority;
+    publicationStatus?: ClientPublicationStatus;
     assignedMemberIds: string[];
+    preferredDepartments?: DepartmentKey[];
   }
-): Client {
-  if (user.roleKey !== "art_director" && user.roleKey !== "sme") {
-    throw new Error("Only Art Directors and SMEs can create clients");
+): EnrichedClient {
+  if (user.roleKey !== "art_director") {
+    throw new Error("Only an Art Director can create projects");
   }
   const db = getPreviewDb();
   const ts = new Date().toISOString();
+  const pubStatus: ClientPublicationStatus = input.publicationStatus ?? "draft";
   const client: Client = {
     id: crypto.randomUUID(),
     businessName: input.businessName.trim(),
@@ -401,6 +986,13 @@ export function previewCreateClient(
     brandAssets: input.brandAssets ?? [],
     referenceFiles: input.referenceFiles ?? [],
     requirements: input.requirements.trim(),
+    additionalInstructions: (input.additionalInstructions ?? "").trim(),
+    deadline: input.deadline ?? null,
+    priority: input.priority ?? "medium",
+    publicationStatus: pubStatus,
+    publishedAt: pubStatus === "published" ? ts : null,
+    responsibleArtDirectorId: user.id,
+    artDirectorClaimedAt: ts,
     createdBy: user.id,
     isActive: true,
     assignedMemberIds: input.assignedMemberIds,
@@ -408,32 +1000,145 @@ export function previewCreateClient(
     updatedAt: ts,
   };
   db.clients.unshift(client);
+
+  // Create linked Project container for this client brief
+  const project = {
+    id: crypto.randomUUID(),
+    clientId: client.id,
+    title: `${client.businessName} — Agency Engagement`,
+    description: client.requirements.slice(0, 140),
+    requirements: client.requirements,
+    additionalInstructions: client.additionalInstructions,
+    priority: client.priority,
+    status: "available" as ProjectStatus,
+    publicationStatus: pubStatus,
+    publishedAt: pubStatus === "published" ? ts : null,
+    workPublishedAt: pubStatus === "published" ? ts : null,
+    responsibleArtDirectorId: user.id,
+    artDirectorClaimedAt: ts,
+    progress: pubStatus === "published" ? 15 : 0,
+    deadline: client.deadline,
+    ownerId: null,
+    claimedAt: null,
+    createdBy: user.id,
+    blockingReason: null,
+    lastActivityAt: ts,
+    serviceIds: [],
+    collaboratorIds: [],
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  db.projects.unshift(project);
+
+  if (input.preferredDepartments && input.preferredDepartments.length > 0) {
+    syncPreviewPreferredDepartments(
+      db,
+      project.id,
+      client.id,
+      input.preferredDepartments,
+      pubStatus === "published",
+      ts
+    );
+  }
+
   pushActivity(
     user,
-    "created_client",
-    `Onboarded client "${client.businessName}"`,
-    null,
+    pubStatus === "published" ? "published_client" : "saved_client_draft",
+    `${pubStatus === "published" ? "Published" : "Saved draft"} project brief "${client.businessName}"`,
+    project.id,
     client.id
   );
+
+  if (pubStatus === "published") {
+    for (const member of db.profiles.filter((p) => p.roleKey === "team_member" && p.isActive)) {
+      pushNotification(
+        member.id,
+        "New Project Published",
+        `${user.fullName} published "${client.businessName}". Open Projects to review and take responsibility.`,
+        "info",
+        project.id,
+        `/projects/${project.id}`
+      );
+    }
+  }
+
   emitPreviewChange("client_created");
-  return client;
+  return enrichClients([client])[0];
 }
 
 export function previewUpdateClient(
   user: Profile,
   clientId: string,
-  input: Partial<Omit<Client, "id" | "createdAt">>
-): Client {
-  if (user.roleKey !== "art_director" && user.roleKey !== "sme") {
-    throw new Error("Only Art Directors and SMEs can update clients");
+  input: Partial<Omit<Client, "id" | "createdAt">> & { preferredDepartments?: DepartmentKey[] }
+): EnrichedClient {
+  if (user.roleKey !== "art_director") {
+    throw new Error("Only an Art Director can edit or publish project briefs");
   }
   const db = getPreviewDb();
   const client = db.clients.find((c) => c.id === clientId);
   if (!client) throw new Error("Client not found");
-  Object.assign(client, input, { updatedAt: new Date().toISOString() });
-  pushActivity(user, "updated_client", `Updated client "${client.businessName}"`, null, client.id);
+
+  const wasDraft = client.publicationStatus === "draft";
+  const ts = new Date().toISOString();
+  const { preferredDepartments, ...clientPatch } = input;
+  Object.assign(client, clientPatch, { updatedAt: ts });
+
+  const clientProjects = db.projects.filter((p) => p.clientId === clientId);
+  if (wasDraft && client.publicationStatus === "published") {
+    client.publishedAt = ts;
+    for (const p of clientProjects) {
+      if (p.publicationStatus === "draft") {
+        p.publicationStatus = "published";
+        p.publishedAt = ts;
+        p.workPublishedAt = ts;
+        p.progress = Math.max(p.progress, 15);
+        p.updatedAt = ts;
+        for (const pd of db.projectDepartments.filter((d) => d.projectId === p.id)) {
+          pd.isPublished = true;
+          pd.publishedAt = ts;
+          pd.updatedAt = ts;
+        }
+      }
+    }
+  }
+  if (preferredDepartments !== undefined) {
+    for (const p of clientProjects) {
+      syncPreviewPreferredDepartments(
+        db,
+        p.id,
+        client.id,
+        preferredDepartments,
+        p.publicationStatus === "published",
+        ts
+      );
+    }
+  }
+  const project = clientProjects[0];
+
+  if (wasDraft && client.publicationStatus === "published") {
+    pushActivity(
+      user,
+      "published_client",
+      `Published project brief "${client.businessName}" to all approved Team Members`,
+      project?.id ?? null,
+      client.id
+    );
+    for (const member of db.profiles.filter((p) => p.roleKey === "team_member" && p.isActive)) {
+      pushNotification(
+        member.id,
+        "New Project Published",
+        `${user.fullName} published "${client.businessName}".`,
+        "info",
+        project?.id ?? null,
+        project ? `/projects/${project.id}` : `/team`
+      );
+    }
+  } else {
+    pushActivity(user, "updated_client", `Updated brand details for "${client.businessName}"`, project?.id ?? null, client.id);
+  }
+
   emitPreviewChange("client_updated");
-  return client;
+  return enrichClients([client])[0];
 }
 
 export function previewCreateProject(
@@ -447,29 +1152,34 @@ export function previewCreateProject(
     deadline: string | null;
     serviceIds: string[];
     ownerId?: string | null;
+    preferredDepartments?: DepartmentKey[];
   }
 ): EnrichedProject {
-  if (user.roleKey !== "art_director" && user.roleKey !== "sme") {
-    throw new Error("Only Art Directors and SMEs can create projects");
+  if (user.roleKey !== "art_director") {
+    throw new Error("Unauthorized");
   }
   const db = getPreviewDb();
   const client = db.clients.find((c) => c.id === input.clientId);
   if (!client) throw new Error("Client not found");
-
   const ts = new Date().toISOString();
-  const assignedOwner = input.ownerId || null;
   const project = {
     id: crypto.randomUUID(),
     clientId: client.id,
     title: input.title.trim(),
     description: input.description.trim(),
     requirements: input.requirements.trim(),
+    additionalInstructions: client.additionalInstructions,
     priority: input.priority,
-    status: (assignedOwner ? "claimed" : "available") as ProjectStatus,
-    progress: assignedOwner ? 15 : 5,
+    status: "available" as ProjectStatus,
+    publicationStatus: client.publicationStatus,
+    publishedAt: client.publishedAt,
+    workPublishedAt: null,
+    responsibleArtDirectorId: client.responsibleArtDirectorId,
+    artDirectorClaimedAt: client.artDirectorClaimedAt,
+    progress: 10,
     deadline: input.deadline,
-    ownerId: assignedOwner,
-    claimedAt: assignedOwner ? ts : null,
+    ownerId: input.ownerId || null,
+    claimedAt: null,
     createdBy: user.id,
     blockingReason: null,
     lastActivityAt: ts,
@@ -479,28 +1189,16 @@ export function previewCreateProject(
     updatedAt: ts,
   };
   db.projects.unshift(project);
-  pushActivity(
-    user,
-    "created_project",
-    `Created project "${project.title}" for ${client.businessName}`,
-    project.id,
-    client.id
-  );
-
-  for (const memberId of client.assignedMemberIds) {
-    const member = db.profiles.find((p) => p.id === memberId);
-    if (member && member.roleKey === "team_member" && member.isActive) {
-      pushNotification(
-        memberId,
-        assignedOwner === memberId ? "Project Assigned to You" : "New Available Project",
-        `"${project.title}" for ${client.businessName} is live.`,
-        "info",
-        project.id,
-        `/projects/${project.id}`
-      );
-    }
+  if (input.preferredDepartments && input.preferredDepartments.length > 0) {
+    syncPreviewPreferredDepartments(
+      db,
+      project.id,
+      client.id,
+      input.preferredDepartments,
+      client.publicationStatus === "published",
+      ts
+    );
   }
-
   emitPreviewChange("project_created");
   return enrichProjects([project])[0];
 }
@@ -508,9 +1206,9 @@ export function previewCreateProject(
 export function previewCreateTask(
   projectId: string,
   user: Profile,
-  input: { title: string; description: string; assignedTo?: string | null; dueDate?: string | null }
+  input: { title: string; description: string; workItemId?: string | null; assignedTo?: string | null; dueDate?: string | null }
 ): TaskItem {
-  if (!canEditProject(user, projectId)) throw new Error("Forbidden");
+  if (!canEditProject(user, projectId, input.workItemId)) throw new Error("Forbidden");
   const db = getPreviewDb();
   const project = db.projects.find((p) => p.id === projectId);
   if (!project) throw new Error("Project not found");
@@ -519,6 +1217,7 @@ export function previewCreateTask(
   const task: TaskItem = {
     id: crypto.randomUUID(),
     projectId,
+    workItemId: input.workItemId ?? null,
     title: input.title.trim(),
     description: input.description.trim(),
     status: "todo",
@@ -530,36 +1229,28 @@ export function previewCreateTask(
     updatedAt: ts,
   };
   db.tasks.push(task);
-  pushActivity(user, "created_task", `Added task "${task.title}"`, projectId, project.clientId);
+  pushActivity(user, "created_task", `Added task "${task.title}"`, projectId, project.clientId, task.workItemId ?? null);
   emitPreviewChange("task_created");
   return task;
 }
 
-export function previewUpdateTask(
-  taskId: string,
-  user: Profile,
-  status: TaskStatus
-): TaskItem {
+export function previewUpdateTask(taskId: string, user: Profile, status: TaskStatus): TaskItem {
   const db = getPreviewDb();
   const task = db.tasks.find((t) => t.id === taskId);
   if (!task) throw new Error("Task not found");
-  if (!canEditProject(user, task.projectId)) throw new Error("Forbidden");
+  if (!canEditProject(user, task.projectId, task.workItemId)) throw new Error("Forbidden");
   task.status = status;
   task.updatedAt = new Date().toISOString();
-  const project = db.projects.find((p) => p.id === task.projectId);
-  if (project) {
-    const projectTasks = db.tasks.filter((t) => t.projectId === project.id);
-    const doneCount = projectTasks.filter((t) => t.status === "done").length;
-    if (projectTasks.length > 0 && project.status === "in_progress") {
-      project.progress = Math.max(project.progress, Math.round(25 + (doneCount / projectTasks.length) * 50));
+  if (task.workItemId) {
+    const wi = db.workItems.find((w) => w.id === task.workItemId);
+    if (wi && wi.status === "in_progress") {
+      const wiTasks = db.tasks.filter((t) => t.workItemId === wi.id);
+      const done = wiTasks.filter((t) => t.status === "done").length;
+      if (wiTasks.length > 0) {
+        wi.progress = Math.max(wi.progress, Math.round(30 + (done / wiTasks.length) * 45));
+      }
+      recalculateProjectRollup(wi.projectId);
     }
-    pushActivity(
-      user,
-      "updated_task",
-      `Marked task "${task.title}" as ${status.replace(/_/g, " ")}`,
-      project.id,
-      project.clientId
-    );
   }
   emitPreviewChange("task_updated");
   return task;
@@ -571,7 +1262,10 @@ export function previewCreateAsset(
   input: {
     title: string;
     category: AssetCategory;
+    workItemId?: string | null;
+    departmentKey?: DepartmentKey | null;
     fileUrl?: string | null;
+    storagePath?: string | null;
     externalUrl?: string | null;
     toolName?: string | null;
     mimeType?: string | null;
@@ -579,19 +1273,22 @@ export function previewCreateAsset(
     isClientVisible?: boolean;
   }
 ): AssetItem {
-  if (!canEditProject(user, projectId)) throw new Error("Forbidden");
+  if (!canEditProject(user, projectId, input.workItemId)) throw new Error("Forbidden");
   const db = getPreviewDb();
   const project = db.projects.find((p) => p.id === projectId);
   if (!project) throw new Error("Project not found");
 
+  const wi = input.workItemId ? db.workItems.find((w) => w.id === input.workItemId) : null;
   const asset: AssetItem = {
     id: crypto.randomUUID(),
     projectId,
     clientId: project.clientId,
+    workItemId: input.workItemId ?? null,
+    departmentKey: input.departmentKey ?? wi?.departmentKey ?? null,
     title: input.title.trim(),
     category: input.category,
     fileUrl: input.fileUrl ?? null,
-    storagePath: null,
+    storagePath: input.storagePath ?? null,
     externalUrl: input.externalUrl ?? null,
     toolName: input.toolName ?? null,
     mimeType: input.mimeType ?? null,
@@ -601,7 +1298,7 @@ export function previewCreateAsset(
     createdAt: new Date().toISOString(),
   };
   db.assets.unshift(asset);
-  pushActivity(user, "uploaded_asset", `Added asset "${asset.title}"`, projectId, project.clientId);
+  pushActivity(user, "uploaded_asset", `Added asset "${asset.title}"`, projectId, project.clientId, asset.workItemId ?? null, asset.departmentKey ?? null);
   emitPreviewChange("asset_created");
   return asset;
 }
@@ -617,12 +1314,15 @@ export function previewCreatePrompt(
     settings: Record<string, string | number | boolean>;
     outputSummary: string;
     outputUrl?: string | null;
+    workItemId?: string | null;
+    departmentKey?: DepartmentKey | null;
   }
 ): PromptRecord {
-  if (!canEditProject(user, projectId)) throw new Error("Forbidden");
+  if (!canEditProject(user, projectId, input.workItemId)) throw new Error("Forbidden");
   const db = getPreviewDb();
   const project = db.projects.find((p) => p.id === projectId);
   if (!project) throw new Error("Project not found");
+  const wi = input.workItemId ? db.workItems.find((w) => w.id === input.workItemId) : null;
 
   const existingSameTitle = db.prompts.filter(
     (p) => p.projectId === projectId && p.title.toLowerCase() === input.title.trim().toLowerCase()
@@ -631,6 +1331,8 @@ export function previewCreatePrompt(
   const prompt: PromptRecord = {
     id: crypto.randomUUID(),
     projectId,
+    workItemId: input.workItemId ?? null,
+    departmentKey: input.departmentKey ?? wi?.departmentKey ?? null,
     title: input.title.trim(),
     promptText: input.promptText.trim(),
     aiTool: input.aiTool,
@@ -643,13 +1345,7 @@ export function previewCreatePrompt(
     createdAt: new Date().toISOString(),
   };
   db.prompts.unshift(prompt);
-  pushActivity(
-    user,
-    "logged_prompt",
-    `Logged ${prompt.aiTool} prompt "${prompt.title}" (v${prompt.version})`,
-    projectId,
-    project.clientId
-  );
+  pushActivity(user, "logged_prompt", `Logged ${prompt.aiTool} prompt "${prompt.title}" (v${prompt.version})`, projectId, project.clientId, prompt.workItemId ?? null, prompt.departmentKey ?? null);
   emitPreviewChange("prompt_created");
   return prompt;
 }
@@ -659,31 +1355,42 @@ export function previewSubmitDeliverable(
   user: Profile,
   input: {
     deliverableId?: string | null;
+    workItemId?: string | null;
     title: string;
     description: string;
     fileUrl?: string | null;
+    storagePath?: string | null;
     externalUrl?: string | null;
     notes: string;
+    isDraft?: boolean;
   }
 ): Deliverable {
-  if (!canEditProject(user, projectId)) throw new Error("Forbidden");
   const db = getPreviewDb();
   const project = db.projects.find((p) => p.id === projectId);
   if (!project) throw new Error("Project not found");
 
-  const ts = new Date().toISOString();
   let deliverable = input.deliverableId
     ? db.deliverables.find((d) => d.id === input.deliverableId && d.projectId === projectId)
     : undefined;
+
+  const targetWorkItemId = input.workItemId ?? deliverable?.workItemId ?? null;
+  if (!canEditProject(user, projectId, targetWorkItemId)) {
+    throw new Error("Only the project owner or Art Director can save or submit deliverables");
+  }
+
+  const ts = new Date().toISOString();
+  const nextDelivStatus = input.isDraft ? "draft" : "submitted";
 
   if (!deliverable) {
     deliverable = {
       id: crypto.randomUUID(),
       projectId,
+      workItemId: null,
+      departmentKey: null,
       title: input.title.trim(),
       description: input.description.trim(),
       currentVersionId: null,
-      status: "submitted",
+      status: nextDelivStatus,
       createdBy: user.id,
       createdAt: ts,
       updatedAt: ts,
@@ -698,6 +1405,7 @@ export function previewSubmitDeliverable(
     id: crypto.randomUUID(),
     deliverableId: deliverable.id,
     projectId,
+    workItemId: null,
     versionNumber: nextVersionNumber,
     fileUrl: input.fileUrl || null,
     externalUrl: input.externalUrl || null,
@@ -705,33 +1413,38 @@ export function previewSubmitDeliverable(
     submittedBy: user.id,
     createdAt: ts,
   };
-  // Never delete previous versions
   deliverable.versions.push(version);
   deliverable.currentVersionId = version.id;
-  deliverable.status = "submitted";
+  deliverable.status = nextDelivStatus;
   deliverable.updatedAt = ts;
 
-  project.status = "art_director_review";
-  project.progress = Math.max(project.progress, 75);
+  project.status = input.isDraft ? "in_progress" : "submitted";
+  project.progress = Math.max(project.progress, input.isDraft ? 55 : 80);
   project.blockingReason = null;
+  project.updatedAt = ts;
+  project.lastActivityAt = ts;
 
   pushActivity(
     user,
-    "submitted_deliverable",
-    `Submitted v${nextVersionNumber} of "${deliverable.title}" for Art Director review`,
+    input.isDraft ? "saved_deliverable_draft" : "submitted_deliverable",
+    input.isDraft
+      ? `Saved draft v${nextVersionNumber} of "${deliverable.title}"`
+      : `Submitted v${nextVersionNumber} of "${deliverable.title}" for Art Director review`,
     projectId,
     project.clientId
   );
 
-  for (const ad of db.profiles.filter((p) => p.roleKey === "art_director" && p.isActive)) {
-    pushNotification(
-      ad.id,
-      "Deliverable Ready for Review",
-      `${user.fullName} submitted "${deliverable.title}" v${nextVersionNumber} on "${project.title}".`,
-      "info",
-      projectId,
-      `/projects/${projectId}`
-    );
+  if (!input.isDraft) {
+    for (const ad of db.profiles.filter((p) => p.roleKey === "art_director" && p.isActive)) {
+      pushNotification(
+        ad.id,
+        "Deliverable Ready for Review",
+        `${user.fullName} submitted "${deliverable.title}" v${nextVersionNumber}.`,
+        "info",
+        projectId,
+        `/projects/${projectId}`
+      );
+    }
   }
 
   emitPreviewChange("deliverable_submitted");
@@ -747,8 +1460,8 @@ export function previewReviewDeliverable(
     feedback: string;
   }
 ): { review: ReviewItem; deliverable: Deliverable } {
-  if (user.roleKey !== "art_director" && user.roleKey !== "sme") {
-    throw new Error("Only the Art Director can review deliverables");
+  if (user.roleKey !== "art_director") {
+    throw new Error("Only an Art Director can review deliverables");
   }
   const db = getPreviewDb();
   const project = db.projects.find((p) => p.id === projectId);
@@ -758,9 +1471,11 @@ export function previewReviewDeliverable(
   if (!project || !deliverable) throw new Error("Project or deliverable not found");
 
   const ts = new Date().toISOString();
+
   const review: ReviewItem = {
     id: crypto.randomUUID(),
     projectId,
+    workItemId: deliverable.workItemId ?? null,
     deliverableId: deliverable.id,
     versionId: deliverable.currentVersionId,
     reviewerId: user.id,
@@ -774,38 +1489,40 @@ export function previewReviewDeliverable(
   if (input.decision === "approved") {
     deliverable.status = "internally_approved";
     project.status = "internally_approved";
-    project.progress = Math.max(project.progress, 85);
+    project.progress = Math.max(project.progress, 90);
     project.blockingReason = null;
+    project.updatedAt = ts;
+    project.lastActivityAt = ts;
 
-    const approval: ApprovalRecord = {
+    db.approvals.unshift({
       id: crypto.randomUUID(),
       projectId,
+      workItemId: deliverable.workItemId ?? null,
       deliverableId: deliverable.id,
       versionId: deliverable.currentVersionId,
       stage: "art_director",
       actorId: user.id,
       decision: "approved",
-      notes: input.feedback.trim() || "Approved internally by Art Director",
+      notes: input.feedback.trim() || "Approved by Art Director",
       createdAt: ts,
-    };
-    db.approvals.unshift(approval);
+    });
 
     pushActivity(
       user,
       "internally_approved",
-      `Internally approved "${deliverable.title}" on "${project.title}"`,
+      `Approved "${deliverable.title}"`,
       projectId,
       project.clientId
     );
 
-    for (const sme of db.profiles.filter((p) => p.roleKey === "sme" && p.isActive)) {
+    if (project.ownerId) {
       pushNotification(
-        sme.id,
-        "Ready to Forward to Client",
-        `${user.fullName} approved "${deliverable.title}" for "${project.title}".`,
-        "approval",
+        project.ownerId,
+        "Deliverable Approved",
+        `${user.fullName} approved "${deliverable.title}".`,
+        "success",
         projectId,
-        `/sme/approvals`
+        `/projects/${projectId}`
       );
     }
   } else {
@@ -813,11 +1530,13 @@ export function previewReviewDeliverable(
     project.status = "revision_required";
     project.progress = Math.min(project.progress, 65);
     project.blockingReason = input.feedback.trim() || "Revision requested by Art Director";
+    project.updatedAt = ts;
+    project.lastActivityAt = ts;
 
     pushActivity(
       user,
       "requested_revision",
-      `Requested revision on "${deliverable.title}": ${input.feedback.trim()}`,
+      `Requested changes on "${deliverable.title}": ${input.feedback.trim()}`,
       projectId,
       project.clientId
     );
@@ -844,178 +1563,38 @@ export function previewSmeForwardToClient(
   user: Profile,
   input: { deliverableId: string; notes?: string }
 ): Deliverable {
-  if (user.roleKey !== "sme") {
-    throw new Error("Only the SME administrator can forward deliverables to clients");
+  if (user.roleKey !== "art_director") {
+    throw new Error("Only an Art Director can manage delivery");
   }
   const db = getPreviewDb();
-  const project = db.projects.find((p) => p.id === projectId);
   const deliverable = db.deliverables.find(
     (d) => d.id === input.deliverableId && d.projectId === projectId
   );
-  if (!project || !deliverable) throw new Error("Project or deliverable not found");
-  if (deliverable.status !== "internally_approved") {
-    throw new Error("Deliverable must be internally approved by the Art Director before forwarding");
-  }
-
-  const ts = new Date().toISOString();
-  deliverable.status = "sent_to_client";
-  deliverable.updatedAt = ts;
-  project.status = "sent_to_client";
-  project.progress = Math.max(project.progress, 92);
-  project.blockingReason = null;
-
-  db.approvals.unshift({
-    id: crypto.randomUUID(),
-    projectId,
-    deliverableId: deliverable.id,
-    versionId: deliverable.currentVersionId,
-    stage: "sme_forward",
-    actorId: user.id,
-    decision: "forwarded",
-    notes: input.notes?.trim() || "Forwarded to client without additional creative review.",
-    createdAt: ts,
-  });
-
-  const client = db.clients.find((c) => c.id === project.clientId);
-  pushActivity(
-    user,
-    "forwarded_to_client",
-    `Forwarded "${deliverable.title}" to ${client?.businessName ?? "client"} for approval`,
-    projectId,
-    project.clientId
-  );
-
-  if (client) {
-    for (const memberId of client.assignedMemberIds) {
-      const member = db.profiles.find((p) => p.id === memberId);
-      if (member && member.roleKey === "client" && member.isActive) {
-        pushNotification(
-          member.id,
-          "Deliverable Ready for Your Approval",
-          `"${deliverable.title}" for "${project.title}" is ready for your review.`,
-          "approval",
-          projectId,
-          `/client/projects/${projectId}`
-        );
-      }
-    }
-  }
-
-  emitPreviewChange("forwarded_to_client");
+  if (!deliverable) throw new Error("Deliverable not found");
   return deliverable;
 }
 
 export function previewClientApproval(
   projectId: string,
-  user: Profile,
+  _user: Profile,
   input: {
     deliverableId: string;
     decision: "approved" | "revision_required";
     notes: string;
   }
 ): Deliverable {
-  if (user.roleKey !== "client") {
-    throw new Error("Only the authorized client can finalize client approval");
-  }
   const db = getPreviewDb();
-  const project = db.projects.find((p) => p.id === projectId);
-  if (!project) throw new Error("Project not found");
-  const client = db.clients.find((c) => c.id === project.clientId);
-  if (!client || !canAccessClient(user, client)) {
-    throw new Error("Forbidden: You do not have access to this project");
-  }
   const deliverable = db.deliverables.find(
     (d) => d.id === input.deliverableId && d.projectId === projectId
   );
   if (!deliverable) throw new Error("Deliverable not found");
-  if (deliverable.status !== "sent_to_client") {
-    throw new Error("This deliverable is not awaiting client approval");
-  }
-
-  const ts = new Date().toISOString();
-  db.approvals.unshift({
-    id: crypto.randomUUID(),
-    projectId,
-    deliverableId: deliverable.id,
-    versionId: deliverable.currentVersionId,
-    stage: "client",
-    actorId: user.id,
-    decision: input.decision,
-    notes: input.notes.trim(),
-    createdAt: ts,
-  });
-
-  if (input.decision === "approved") {
-    deliverable.status = "client_approved";
-    project.status = "completed";
-    project.progress = 100;
-    project.blockingReason = null;
-
-    pushActivity(
-      user,
-      "client_approved",
-      `Client ${user.fullName} approved "${deliverable.title}" — project completed`,
-      projectId,
-      project.clientId
-    );
-
-    const notifyTargets = new Set<string>();
-    db.profiles
-      .filter((p) => (p.roleKey === "sme" || p.roleKey === "art_director") && p.isActive)
-      .forEach((p) => notifyTargets.add(p.id));
-    if (project.ownerId) notifyTargets.add(project.ownerId);
-
-    for (const uid of notifyTargets) {
-      pushNotification(
-        uid,
-        "Client Approved & Completed",
-        `${user.fullName} approved "${deliverable.title}" on "${project.title}".`,
-        "success",
-        projectId,
-        `/projects/${projectId}`
-      );
-    }
-  } else {
-    deliverable.status = "revision_required";
-    project.status = "revision_required";
-    project.progress = 65;
-    project.blockingReason = `Client revision: ${input.notes.trim()}`;
-
-    pushActivity(
-      user,
-      "client_requested_revision",
-      `Client requested changes on "${deliverable.title}": ${input.notes.trim()}`,
-      projectId,
-      project.clientId
-    );
-
-    const notifyTargets = new Set<string>();
-    db.profiles
-      .filter((p) => (p.roleKey === "sme" || p.roleKey === "art_director") && p.isActive)
-      .forEach((p) => notifyTargets.add(p.id));
-    if (project.ownerId) notifyTargets.add(project.ownerId);
-
-    for (const uid of notifyTargets) {
-      pushNotification(
-        uid,
-        "Client Requested Revisions",
-        `${user.fullName} requested changes on "${project.title}": ${input.notes.trim()}`,
-        "revision",
-        projectId,
-        `/projects/${projectId}`
-      );
-    }
-  }
-
-  deliverable.updatedAt = ts;
-  emitPreviewChange("client_decision");
   return deliverable;
 }
 
 export function previewAddComment(
   projectId: string,
   user: Profile,
-  input: { body: string; isInternal: boolean; deliverableId?: string | null }
+  input: { body: string; isInternal: boolean; deliverableId?: string | null; workItemId?: string | null }
 ): CommentItem {
   const db = getPreviewDb();
   const project = db.projects.find((p) => p.id === projectId);
@@ -1026,20 +1605,21 @@ export function previewAddComment(
   const comment: CommentItem = {
     id: crypto.randomUUID(),
     projectId,
+    workItemId: input.workItemId ?? null,
     deliverableId: input.deliverableId ?? null,
     authorId: user.id,
     body: input.body.trim(),
-    // Clients can never post internal comments
-    isInternal: user.roleKey === "client" ? false : Boolean(input.isInternal),
+    isInternal: Boolean(input.isInternal),
     createdAt: new Date().toISOString(),
   };
   db.comments.push(comment);
   pushActivity(
     user,
     "commented",
-    `${user.fullName} posted a ${comment.isInternal ? "team" : "client-visible"} comment`,
+    `${user.fullName} posted a comment`,
     projectId,
-    project.clientId
+    project.clientId,
+    comment.workItemId ?? null
   );
   emitPreviewChange("comment_added");
   return comment;
@@ -1055,17 +1635,22 @@ export function previewCreateReport(
     reportUrl?: string | null;
     summary: string;
     isClientVisible: boolean;
+    workItemId?: string | null;
+    departmentKey?: DepartmentKey | null;
   }
 ): ReportItem {
-  if (!canEditProject(user, projectId)) throw new Error("Forbidden");
+  if (!canEditProject(user, projectId, input.workItemId)) throw new Error("Forbidden");
   const db = getPreviewDb();
   const project = db.projects.find((p) => p.id === projectId);
   if (!project) throw new Error("Project not found");
+  const wi = input.workItemId ? db.workItems.find((w) => w.id === input.workItemId) : null;
 
   const report: ReportItem = {
     id: crypto.randomUUID(),
     projectId,
     clientId: project.clientId,
+    workItemId: input.workItemId ?? null,
+    departmentKey: input.departmentKey ?? wi?.departmentKey ?? null,
     title: input.title.trim(),
     platform: input.platform.trim(),
     metrics: input.metrics,
@@ -1076,13 +1661,7 @@ export function previewCreateReport(
     createdAt: new Date().toISOString(),
   };
   db.reports.unshift(report);
-  pushActivity(
-    user,
-    "added_report",
-    `Published ${report.platform} report "${report.title}"`,
-    projectId,
-    project.clientId
-  );
+  pushActivity(user, "added_report", `Published ${report.platform} report "${report.title}"`, projectId, project.clientId, report.workItemId ?? null, report.departmentKey ?? null);
   emitPreviewChange("report_created");
   return report;
 }
@@ -1094,19 +1673,31 @@ export function previewSmeInviteUser(
     fullName: string;
     roleKey: RoleKey;
     departmentKey: DepartmentKey | null;
+    departmentKeys?: DepartmentKey[];
     clientId?: string | null;
     clientIds?: string[];
     provisionImmediately?: boolean;
     initialPassword?: string;
   }
 ): { invitation: ApprovedUserInvitation; profile?: Profile } {
-  if (actor.roleKey !== "sme") throw new Error("Only the SME can invite or provision users");
+  if (actor.roleKey !== "art_director") {
+    throw new Error("Only an Art Director can invite or provision users");
+  }
   const db = getPreviewDb();
   const normalizedEmail = input.email.trim().toLowerCase();
 
   if (db.profiles.some((p) => p.email.toLowerCase() === normalizedEmail)) {
     throw new Error("A user with this email already exists");
   }
+
+  const depts: DepartmentKey[] =
+    input.roleKey === "team_member"
+      ? input.departmentKeys && input.departmentKeys.length > 0
+        ? input.departmentKeys
+        : input.departmentKey
+        ? [input.departmentKey]
+        : ["content_creator"]
+      : [];
 
   const ts = new Date().toISOString();
   const inviteToken = crypto.randomBytes(16).toString("hex");
@@ -1115,7 +1706,8 @@ export function previewSmeInviteUser(
     email: normalizedEmail,
     fullName: input.fullName.trim(),
     roleKey: input.roleKey,
-    departmentKey: input.roleKey === "team_member" ? input.departmentKey : null,
+    departmentKey: depts[0] ?? null,
+    departmentKeys: depts,
     clientId: input.clientId ?? null,
     invitedBy: actor.id,
     status: input.provisionImmediately ? "accepted" : "pending",
@@ -1135,8 +1727,9 @@ export function previewSmeInviteUser(
       fullName: input.fullName.trim(),
       avatarUrl: null,
       roleKey: input.roleKey,
-      departmentKey: input.roleKey === "team_member" ? input.departmentKey : null,
-      clientId: input.roleKey === "client" ? input.clientId ?? null : null,
+      departmentKey: depts[0] ?? null,
+      departmentKeys: depts,
+      clientId: null,
       isApproved: true,
       isActive: true,
       invitedBy: actor.id,
@@ -1181,13 +1774,20 @@ export function previewAcceptInvitation(
   }
 
   const ts = new Date().toISOString();
+  const depts =
+    inv.departmentKeys?.length > 0
+      ? inv.departmentKeys
+      : inv.departmentKey
+      ? [inv.departmentKey]
+      : [];
   const profile: Profile = {
     id: crypto.randomUUID(),
     email: inv.email.toLowerCase(),
     fullName: fullName?.trim() || inv.fullName,
     avatarUrl: null,
     roleKey: inv.roleKey,
-    departmentKey: inv.departmentKey,
+    departmentKey: depts[0] ?? null,
+    departmentKeys: depts,
     clientId: inv.clientId,
     isApproved: true,
     isActive: true,
@@ -1217,21 +1817,42 @@ export function previewSmeUpdateUser(
   patch: {
     roleKey?: RoleKey;
     departmentKey?: DepartmentKey | null;
+    departmentKeys?: DepartmentKey[];
     isApproved?: boolean;
     isActive?: boolean;
     clientIds?: string[];
+    newPassword?: string;
   }
 ): Profile {
-  if (actor.roleKey !== "sme") throw new Error("Only SME can modify user access");
+  if (actor.roleKey !== "art_director") {
+    throw new Error("Only an Art Director can modify user access");
+  }
   const db = getPreviewDb();
   const target = db.profiles.find((p) => p.id === userId);
   if (!target) throw new Error("User not found");
   if (target.id === actor.id && patch.isActive === false) {
-    throw new Error("You cannot deactivate your own active SME administrator account");
+    throw new Error("You cannot deactivate your own active Art Director account");
+  }
+
+  if (patch.newPassword?.trim()) {
+    const pw = patch.newPassword.trim();
+    if (pw.length < 8) throw new Error("Password must be at least 8 characters");
+    db.passwords[userId] = hashPassword(pw);
   }
 
   if (patch.roleKey !== undefined) target.roleKey = patch.roleKey;
-  if (patch.departmentKey !== undefined) target.departmentKey = patch.departmentKey;
+  if (patch.departmentKeys !== undefined) {
+    target.departmentKeys = patch.departmentKeys;
+    target.departmentKey = patch.departmentKeys[0] ?? null;
+  } else if (patch.departmentKey !== undefined) {
+    target.departmentKey = patch.departmentKey;
+    target.departmentKeys = patch.departmentKey ? [patch.departmentKey] : [];
+  }
+  if (target.roleKey !== "team_member") {
+    target.departmentKey = null;
+    target.departmentKeys = [];
+  }
+
   if (patch.isApproved !== undefined) target.isApproved = patch.isApproved;
   if (patch.isActive !== undefined) target.isActive = patch.isActive;
   if (patch.clientIds !== undefined) {
@@ -1242,9 +1863,6 @@ export function previewSmeUpdateUser(
       if (!shouldHave && has) {
         client.assignedMemberIds = client.assignedMemberIds.filter((id) => id !== userId);
       }
-    }
-    if (target.roleKey === "client") {
-      target.clientId = patch.clientIds[0] ?? null;
     }
   }
   target.updatedAt = new Date().toISOString();
@@ -1261,7 +1879,7 @@ export function previewSmeUpdateUser(
 }
 
 export function previewSmeRevokeInvitation(actor: Profile, invitationId: string): void {
-  if (actor.roleKey !== "sme") throw new Error("Forbidden");
+  if (actor.roleKey !== "art_director") throw new Error("Forbidden");
   const db = getPreviewDb();
   const inv = db.invitations.find((i) => i.id === invitationId);
   if (!inv) throw new Error("Invitation not found");
@@ -1281,7 +1899,7 @@ export function previewSmeManageService(
     isEnabled?: boolean;
   }
 ): ServiceItem {
-  if (actor.roleKey !== "sme") throw new Error("Only SME can manage the service catalogue");
+  if (actor.roleKey !== "art_director") throw new Error("Only an Art Director can manage the service catalogue");
   const db = getPreviewDb();
   const ts = new Date().toISOString();
 
@@ -1329,7 +1947,7 @@ export function previewGlobalSearch(
   query: string
 ): {
   projects: EnrichedProject[];
-  clients: Client[];
+  clients: EnrichedClient[];
   assets: AssetItem[];
   prompts: PromptRecord[];
 } {
@@ -1339,7 +1957,6 @@ export function previewGlobalSearch(
   const db = getPreviewDb();
   const snapshot = previewGetWorkspaceSnapshot(user);
   const authorizedProjectIds = new Set(snapshot.projects.map((p) => p.id));
-  const isClient = user.roleKey === "client";
 
   const projects = snapshot.projects.filter(
     (p) =>
@@ -1357,20 +1974,285 @@ export function previewGlobalSearch(
   const assets = db.assets.filter(
     (a) =>
       authorizedProjectIds.has(a.projectId) &&
-      (!isClient || a.isClientVisible) &&
       (a.title.toLowerCase().includes(q) || (a.toolName?.toLowerCase().includes(q) ?? false))
   );
 
-  const prompts = isClient
-    ? []
-    : db.prompts.filter(
-        (p) =>
-          authorizedProjectIds.has(p.projectId) &&
-          (p.title.toLowerCase().includes(q) ||
-            p.aiTool.toLowerCase().includes(q) ||
-            p.promptText.toLowerCase().includes(q))
-      );
+  const prompts = db.prompts.filter(
+    (p) =>
+      authorizedProjectIds.has(p.projectId) &&
+      (p.title.toLowerCase().includes(q) ||
+        p.aiTool.toLowerCase().includes(q) ||
+        p.promptText.toLowerCase().includes(q))
+  );
 
-  return { projects: projects.slice(0, 6), clients: clients.slice(0, 5), assets: assets.slice(0, 6), prompts: prompts.slice(0, 6) };
+  return {
+    projects: projects.slice(0, 6),
+    clients: clients.slice(0, 5),
+    assets: assets.slice(0, 6),
+    prompts: prompts.slice(0, 6),
+  };
 }
 
+export function previewClaimProjectTicket(projectId: string, user: Profile) {
+  if (user.roleKey !== "art_director" || !user.isApproved || !user.isActive) {
+    throw new Error("Only an approved active Art Director can claim ticket responsibility");
+  }
+  const db = getPreviewDb();
+  const project = db.projects.find((p) => p.id === projectId);
+  if (!project || project.publicationStatus !== "published") {
+    throw new Error("Published ticket not found");
+  }
+  if (project.responsibleArtDirectorId) {
+    throw new Error("Ticket is already claimed by another Art Director");
+  }
+  const ts = new Date().toISOString();
+  project.responsibleArtDirectorId = user.id;
+  project.artDirectorClaimedAt = ts;
+  if (project.status === "available") project.status = "claimed";
+  project.progress = Math.max(project.progress, 15);
+  project.lastActivityAt = ts;
+  project.updatedAt = ts;
+
+  const client = db.clients.find((c) => c.id === project.clientId);
+  if (client && !client.responsibleArtDirectorId) {
+    client.responsibleArtDirectorId = user.id;
+    client.artDirectorClaimedAt = ts;
+    client.updatedAt = ts;
+  }
+
+  pushActivity(
+    user,
+    "claimed_client_responsibility",
+    `${user.fullName} claimed exclusive Art Director responsibility for "${project.title}"`,
+    project.id,
+    project.clientId
+  );
+  emitPreviewChange("client_claimed");
+  return project;
+}
+
+export function previewGetClientMemoryVault(user: Profile, clientId?: string | null) {
+  const db = getPreviewDb();
+  const snap = previewGetWorkspaceSnapshot(user);
+  const authorizedClients = snap.clients.filter((c) => !clientId || c.id === clientId);
+  const campaigns = snap.projects.filter((p) => !clientId || p.clientId === clientId);
+  const projectIds = new Set(campaigns.map((p) => p.id));
+
+  return {
+    clients: authorizedClients,
+    campaigns,
+    assets: db.assets.filter((a) => projectIds.has(a.projectId)),
+    prompts: db.prompts.filter((p) => projectIds.has(p.projectId)),
+    deliverables: db.deliverables.filter((d) => projectIds.has(d.projectId)),
+    reviews: db.reviews.filter((r) => projectIds.has(r.projectId)),
+    approvals: db.approvals.filter((a) => projectIds.has(a.projectId)),
+    reports: db.reports.filter((r) => projectIds.has(r.projectId)),
+    profiles: snap.profiles,
+  };
+}
+
+export function previewComputeRecommendedTeamMembers(
+  user: Profile,
+  clientId: string,
+  parentProjectId?: string | null
+): RecommendedTeamMember[] {
+  const snap = previewGetWorkspaceSnapshot(user);
+  const clientWork = snap.workItems.filter((w) => w.clientId === clientId);
+  const activeMembers = snap.profiles.filter(
+    (p) => p.roleKey === "team_member" && p.isActive && p.isApproved
+  );
+
+  const recs: RecommendedTeamMember[] = [];
+  const depts: DepartmentKey[] = ["content_creator", "web_developer", "marketing"];
+  for (const dk of depts) {
+    const eligible = activeMembers.filter((m) => {
+      const mDepts =
+        m.departmentKeys?.length > 0
+          ? m.departmentKeys
+          : m.departmentKey
+          ? [m.departmentKey]
+          : [];
+      return mDepts.includes(dk);
+    });
+    for (const m of eligible) {
+      const priorOnClient = clientWork.filter((w) => w.departmentKey === dk && w.ownerId === m.id);
+      if (priorOnClient.length === 0) continue;
+      const workedOnParent = parentProjectId
+        ? priorOnClient.some((w) => w.projectId === parentProjectId)
+        : false;
+      const completedDeliverables = priorOnClient.filter(
+        (w) =>
+          w.status === "completed" ||
+          w.status === "client_approved" ||
+          w.status === "internally_approved"
+      ).length;
+      const activeWipCount = snap.workItems.filter(
+        (w) => w.ownerId === m.id && w.status !== "completed" && w.status !== "client_approved"
+      ).length;
+      recs.push({
+        userId: m.id,
+        fullName: m.fullName,
+        email: m.email,
+        departmentKey: dk,
+        priorClientCampaigns: priorOnClient.length,
+        completedDeliverables,
+        activeWipCount,
+        reason: workedOnParent
+          ? `Worked on source campaign (${completedDeliverables} approved, ${activeWipCount} active WIP)`
+          : `Handled ${priorOnClient.length} brief(s) for this client (${activeWipCount} active WIP)`,
+      });
+    }
+  }
+  return recs.sort(
+    (a, b) =>
+      b.completedDeliverables - a.completedDeliverables ||
+      b.priorClientCampaigns - a.priorClientCampaigns ||
+      a.activeWipCount - b.activeWipCount
+  );
+}
+
+export function previewCreateRepeatCampaign(
+  user: Profile,
+  input: {
+    clientId: string;
+    sourceProjectId?: string | null;
+    title?: string;
+    requirements: string;
+    additionalInstructions?: string;
+    priority?: ProjectPriority;
+    deadline?: string | null;
+    publicationStatus: ClientPublicationStatus;
+    reusedContext?: RepeatReusedContext;
+    preferredDepartments?: DepartmentKey[];
+  }
+): Project {
+  if (user.roleKey !== "art_director") {
+    throw new Error("Only an Art Director can create repeat campaigns");
+  }
+  const db = getPreviewDb();
+  const client = db.clients.find((c) => c.id === input.clientId);
+  const source = input.sourceProjectId
+    ? db.projects.find((p) => p.id === input.sourceProjectId)
+    : undefined;
+  if (!client) throw new Error("Client not found");
+  if (input.sourceProjectId && !source) throw new Error("Source campaign not found");
+
+  const ts = new Date().toISOString();
+  const nextNum = db.projects.filter((p) => p.clientId === client.id).length + 1;
+  const pubStatus = input.publicationStatus ?? "draft";
+  const newProjId = crypto.randomUUID();
+  const reused = input.reusedContext ?? {};
+
+  const newProj: Project = {
+    id: newProjId,
+    clientId: client.id,
+    parentProjectId: source?.id ?? null,
+    campaignNumber: nextNum,
+    isRepeatCampaign: Boolean(source),
+    reusedContext: reused,
+    title: input.title?.trim() || `${client.businessName} — Campaign #${nextNum}`,
+    description: input.requirements.slice(0, 140),
+    requirements: input.requirements,
+    additionalInstructions: [
+      input.additionalInstructions?.trim(),
+      reused.reusedFeedbackSummary
+        ? `Previous Campaign Feedback Context:\n${reused.reusedFeedbackSummary}`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
+    priority: input.priority ?? "medium",
+    status: "available",
+    publicationStatus: pubStatus,
+    publishedAt: pubStatus === "published" ? ts : null,
+    workPublishedAt: null,
+    responsibleArtDirectorId: null,
+    artDirectorClaimedAt: null,
+    progress: pubStatus === "published" ? 10 : 0,
+    deadline: input.deadline ?? null,
+    ownerId: null,
+    claimedAt: null,
+    createdBy: user.id,
+    blockingReason: null,
+    lastActivityAt: ts,
+    serviceIds: [],
+    collaboratorIds: [],
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  db.projects.unshift(newProj);
+
+  if (pubStatus === "published" && client.publicationStatus !== "published") {
+    client.publicationStatus = "published";
+    client.publishedAt = ts;
+    client.updatedAt = ts;
+  }
+
+  if (input.preferredDepartments && input.preferredDepartments.length > 0) {
+    syncPreviewPreferredDepartments(
+      db,
+      newProjId,
+      client.id,
+      input.preferredDepartments,
+      pubStatus === "published",
+      ts
+    );
+  }
+
+  for (const pid of reused.reusedPromptIds ?? []) {
+    const srcPrompt = db.prompts.find((p) => p.id === pid);
+    if (srcPrompt) {
+      db.prompts.unshift({
+        ...srcPrompt,
+        id: crypto.randomUUID(),
+        projectId: newProjId,
+        workItemId: null,
+        title: `[Ref from Campaign #${source?.campaignNumber ?? 1}] ${srcPrompt.title}`,
+        version: 1,
+        createdBy: user.id,
+        createdAt: ts,
+      });
+    }
+  }
+
+  for (const aid of reused.reusedAssetIds ?? []) {
+    const srcAsset = db.assets.find((a) => a.id === aid);
+    if (srcAsset) {
+      db.assets.unshift({
+        ...srcAsset,
+        id: crypto.randomUUID(),
+        projectId: newProjId,
+        workItemId: null,
+        title: `[Ref from Campaign #${source?.campaignNumber ?? 1}] ${srcAsset.title}`,
+        isClientVisible: false,
+        uploadedBy: user.id,
+        createdAt: ts,
+      });
+    }
+  }
+
+  if (pubStatus === "published") {
+    for (const member of db.profiles.filter((p) => p.roleKey === "team_member" && p.isActive)) {
+      pushNotification(
+        member.id,
+        "New Project Published",
+        `${user.fullName} published "${newProj.title}".`,
+        "info",
+        newProjId,
+        `/projects/${newProjId}`
+      );
+    }
+  }
+
+  pushActivity(
+    user,
+    pubStatus === "published" ? "published_repeat_campaign" : "created_repeat_campaign",
+    source
+      ? `${pubStatus === "published" ? "Published" : "Saved draft"} repeat campaign "${newProj.title}" linked to "${source.title}"`
+      : `${pubStatus === "published" ? "Published" : "Saved draft"} campaign "${newProj.title}" for "${client.businessName}"`,
+    newProjId,
+    client.id
+  );
+  emitPreviewChange("client_updated");
+  return newProj;
+}

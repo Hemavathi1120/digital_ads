@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth/guards";
 import { createAssetRecord } from "@/lib/data/repository";
-import { AssetCategory } from "@/types/domain";
+import { AssetCategory, DepartmentKey } from "@/types/domain";
 
 export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireApiUser(["sme", "art_director", "team_member"]);
+  const auth = await requireApiUser(["art_director", "team_member"]);
   if (!auth.ok) return auth.response;
   const { id } = await context.params;
 
@@ -15,7 +15,10 @@ export async function POST(
     const body = (await request.json()) as {
       title: string;
       category: AssetCategory;
+      workItemId?: string | null;
+      departmentKey?: DepartmentKey | null;
       fileUrl?: string | null;
+      storagePath?: string | null;
       externalUrl?: string | null;
       toolName?: string | null;
       mimeType?: string | null;

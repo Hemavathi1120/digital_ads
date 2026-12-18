@@ -7,7 +7,7 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireApiUser(["sme", "art_director", "team_member"]);
+  const auth = await requireApiUser(["art_director", "team_member"]);
   if (!auth.ok) return auth.response;
   const { id } = await context.params;
 
@@ -15,6 +15,7 @@ export async function POST(
     const body = (await request.json()) as {
       title: string;
       description?: string;
+      workItemId?: string | null;
       assignedTo?: string | null;
       dueDate?: string | null;
     };
@@ -24,6 +25,7 @@ export async function POST(
     const task = await createTaskRecord(id, auth.user, {
       title: body.title,
       description: body.description ?? "",
+      workItemId: body.workItemId ?? null,
       assignedTo: body.assignedTo ?? null,
       dueDate: body.dueDate ?? null,
     });
@@ -37,7 +39,7 @@ export async function POST(
 }
 
 export async function PATCH(request: Request) {
-  const auth = await requireApiUser(["sme", "art_director", "team_member"]);
+  const auth = await requireApiUser(["art_director", "team_member"]);
   if (!auth.ok) return auth.response;
   try {
     const body = (await request.json()) as { taskId: string; status: TaskStatus };

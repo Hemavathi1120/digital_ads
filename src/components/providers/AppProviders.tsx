@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import { CheckCircle2, AlertTriangle, Info, X } from "lucide-react";
 
 type ThemeMode = "light" | "dark";
@@ -68,8 +68,9 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <AppContext.Provider value={{ theme, toggleTheme, toast }}>
-      {children}
+    <MotionConfig reducedMotion="user">
+      <AppContext.Provider value={{ theme, toggleTheme, toast }}>
+        {children}
       <div
         aria-live="polite"
         className="fixed bottom-4 right-4 z-[100] flex w-full max-w-sm flex-col gap-2 px-4 sm:px-0 pointer-events-none"
@@ -114,6 +115,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
         </AnimatePresence>
       </div>
     </AppContext.Provider>
+    </MotionConfig>
   );
 }
 

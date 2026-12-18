@@ -57,7 +57,7 @@ function SetupPasswordInner() {
         <div>
           <h1 className="font-display text-xl font-bold">Activate Your DATAI2I Account</h1>
           <p className="mt-1 text-xs text-muted-foreground">
-            Establish your password using the invitation link issued by your SME administrator.
+            Establish your password using the invitation link issued by your Art Director administrator.
           </p>
         </div>
       </div>

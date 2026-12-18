@@ -6,7 +6,7 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireApiUser(["art_director", "sme"]);
+  const auth = await requireApiUser(["art_director"]);
   if (!auth.ok) return auth.response;
   const { id } = await context.params;
 

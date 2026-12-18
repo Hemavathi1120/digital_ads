@@ -4,7 +4,7 @@ import { smeInviteUser, smeRevokeInvitation, smeUpdateUser } from "@/lib/data/re
 import { DepartmentKey, RoleKey } from "@/types/domain";
 
 export async function POST(request: Request) {
-  const auth = await requireApiUser(["sme"]);
+  const auth = await requireApiUser(["art_director"]);
   if (!auth.ok) return auth.response;
 
   try {
@@ -13,6 +13,7 @@ export async function POST(request: Request) {
       fullName: string;
       roleKey: RoleKey;
       departmentKey?: DepartmentKey | null;
+      departmentKeys?: DepartmentKey[];
       clientId?: string | null;
       clientIds?: string[];
       provisionImmediately?: boolean;
@@ -30,6 +31,7 @@ export async function POST(request: Request) {
       fullName: body.fullName,
       roleKey: body.roleKey,
       departmentKey: body.departmentKey ?? null,
+      departmentKeys: body.departmentKeys ?? [],
       clientId: body.clientId ?? null,
       clientIds: body.clientIds ?? [],
       provisionImmediately: Boolean(body.provisionImmediately),
@@ -45,7 +47,7 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const auth = await requireApiUser(["sme"]);
+  const auth = await requireApiUser(["art_director"]);
   if (!auth.ok) return auth.response;
 
   try {
@@ -53,9 +55,11 @@ export async function PATCH(request: Request) {
       userId: string;
       roleKey?: RoleKey;
       departmentKey?: DepartmentKey | null;
+      departmentKeys?: DepartmentKey[];
       isApproved?: boolean;
       isActive?: boolean;
       clientIds?: string[];
+      newPassword?: string;
     };
     if (!body.userId) {
       return NextResponse.json({ error: "User id is required" }, { status: 400 });
@@ -71,7 +75,7 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const auth = await requireApiUser(["sme"]);
+  const auth = await requireApiUser(["art_director"]);
   if (!auth.ok) return auth.response;
   const { searchParams } = new URL(request.url);
   const invitationId = searchParams.get("invitationId");

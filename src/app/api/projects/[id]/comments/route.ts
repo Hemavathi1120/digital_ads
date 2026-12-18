@@ -15,6 +15,7 @@ export async function POST(
       body: string;
       isInternal?: boolean;
       deliverableId?: string | null;
+      workItemId?: string | null;
     };
     if (!body.body?.trim()) {
       return NextResponse.json({ error: "Comment cannot be empty" }, { status: 400 });
@@ -23,6 +24,7 @@ export async function POST(
       body: body.body,
       isInternal: Boolean(body.isInternal),
       deliverableId: body.deliverableId ?? null,
+      workItemId: body.workItemId ?? null,
     });
     return NextResponse.json({ comment }, { status: 201 });
   } catch (err) {

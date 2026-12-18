@@ -170,67 +170,90 @@ alter table public.notifications enable row level security;
 alter table public.activity_logs enable row level security;
 
 -- Roles & Departments: readable by active approved users, writable only by SME
+drop policy if exists "roles_select" on public.roles;
 create policy "roles_select" on public.roles for select using (public.is_active_approved_user());
+drop policy if exists "departments_select" on public.departments;
 create policy "departments_select" on public.departments for select using (public.is_active_approved_user());
+drop policy if exists "departments_sme_manage" on public.departments;
 create policy "departments_sme_manage" on public.departments for all using (public.current_user_role() = 'sme');
 
 -- Services: readable by active approved users, writable only by SME
+drop policy if exists "services_select" on public.services;
 create policy "services_select" on public.services for select using (public.is_active_approved_user());
+drop policy if exists "services_sme_manage" on public.services;
 create policy "services_sme_manage" on public.services for all using (public.current_user_role() = 'sme');
 
 -- Profiles: users can view their own profile; internal roles can view team directory; SME manages all
+drop policy if exists "profiles_select" on public.profiles;
 create policy "profiles_select" on public.profiles for select using (
   id = auth.uid()
   or public.current_user_role() in ('sme', 'art_director', 'team_member')
 );
+drop policy if exists "profiles_sme_manage" on public.profiles;
 create policy "profiles_sme_manage" on public.profiles for all using (public.current_user_role() = 'sme');
+drop policy if exists "profiles_update_self" on public.profiles;
 create policy "profiles_update_self" on public.profiles for update using (id = auth.uid())
   with check (id = auth.uid());
 
 -- Invitations: SME only
+drop policy if exists "invitations_sme_only" on public.approved_users_invitations;
 create policy "invitations_sme_only" on public.approved_users_invitations
   for all using (public.current_user_role() = 'sme');
 
 -- Clients: authorized users can select; Art Director & SME can insert/update
+drop policy if exists "clients_select" on public.clients;
 create policy "clients_select" on public.clients for select using (public.has_client_access(id));
+drop policy if exists "clients_manage" on public.clients;
 create policy "clients_manage" on public.clients for all using (
   public.current_user_role() in ('sme', 'art_director')
 );
 
 -- Client members
+drop policy if exists "client_members_select" on public.client_members;
 create policy "client_members_select" on public.client_members for select using (
   public.current_user_role() in ('sme', 'art_director') or user_id = auth.uid()
 );
+drop policy if exists "client_members_manage" on public.client_members;
 create policy "client_members_manage" on public.client_members for all using (
   public.current_user_role() in ('sme', 'art_director')
 );
 
 -- Projects
+drop policy if exists "projects_select" on public.projects;
 create policy "projects_select" on public.projects for select using (public.has_client_access(client_id));
+drop policy if exists "projects_create_manage" on public.projects;
 create policy "projects_create_manage" on public.projects for insert with check (
   public.current_user_role() in ('sme', 'art_director')
 );
+drop policy if exists "projects_update" on public.projects;
 create policy "projects_update" on public.projects for update using (
   public.can_edit_project(id) or public.current_user_role() in ('sme', 'art_director')
 );
 
 -- Project services & members
+drop policy if exists "project_services_select" on public.project_services;
 create policy "project_services_select" on public.project_services for select using (public.has_project_access(project_id));
+drop policy if exists "project_services_manage" on public.project_services;
 create policy "project_services_manage" on public.project_services for all using (
   public.current_user_role() in ('sme', 'art_director')
 );
+drop policy if exists "project_members_select" on public.project_members;
 create policy "project_members_select" on public.project_members for select using (public.has_project_access(project_id));
+drop policy if exists "project_members_manage" on public.project_members;
 create policy "project_members_manage" on public.project_members for all using (
   public.current_user_role() in ('sme', 'art_director')
 );
 
 -- Tasks: internal only (clients do not see granular internal tasks)
+drop policy if exists "tasks_select" on public.tasks;
 create policy "tasks_select" on public.tasks for select using (
   public.current_user_role() in ('sme', 'art_director', 'team_member') and public.has_project_access(project_id)
 );
+drop policy if exists "tasks_mutate" on public.tasks;
 create policy "tasks_mutate" on public.tasks for all using (public.can_edit_project(project_id));
 
 -- Assets: clients only see is_client_visible = true
+drop policy if exists "assets_select" on public.assets;
 create policy "assets_select" on public.assets for select using (
   public.has_project_access(project_id)
   and (
@@ -238,15 +261,19 @@ create policy "assets_select" on public.assets for select using (
     or is_client_visible = true
   )
 );
+drop policy if exists "assets_mutate" on public.assets;
 create policy "assets_mutate" on public.assets for all using (public.can_edit_project(project_id));
 
 -- Prompts: strictly internal (never exposed to clients)
+drop policy if exists "prompts_internal_select" on public.prompts;
 create policy "prompts_internal_select" on public.prompts for select using (
   public.current_user_role() in ('sme', 'art_director', 'team_member') and public.has_project_access(project_id)
 );
+drop policy if exists "prompts_mutate" on public.prompts;
 create policy "prompts_mutate" on public.prompts for all using (public.can_edit_project(project_id));
 
 -- Deliverables & versions: clients only see sent_to_client or client_approved deliverables
+drop policy if exists "deliverables_select" on public.deliverables;
 create policy "deliverables_select" on public.deliverables for select using (
   public.has_project_access(project_id)
   and (
@@ -254,10 +281,12 @@ create policy "deliverables_select" on public.deliverables for select using (
     or status in ('sent_to_client', 'client_approved')
   )
 );
+drop policy if exists "deliverables_mutate" on public.deliverables;
 create policy "deliverables_mutate" on public.deliverables for all using (
   public.can_edit_project(project_id) or public.current_user_role() in ('sme', 'art_director')
 );
 
+drop policy if exists "deliverable_versions_select" on public.deliverable_versions;
 create policy "deliverable_versions_select" on public.deliverable_versions for select using (
   public.has_project_access(project_id)
   and (
@@ -268,11 +297,13 @@ create policy "deliverable_versions_select" on public.deliverable_versions for s
     )
   )
 );
+drop policy if exists "deliverable_versions_insert" on public.deliverable_versions;
 create policy "deliverable_versions_insert" on public.deliverable_versions for insert with check (
   public.can_edit_project(project_id)
 );
 
 -- Comments: clients only see non-internal comments
+drop policy if exists "comments_select" on public.comments;
 create policy "comments_select" on public.comments for select using (
   public.has_project_access(project_id)
   and (
@@ -280,6 +311,7 @@ create policy "comments_select" on public.comments for select using (
     or is_internal = false
   )
 );
+drop policy if exists "comments_insert" on public.comments;
 create policy "comments_insert" on public.comments for insert with check (
   public.has_project_access(project_id)
   and author_id = auth.uid()
@@ -290,14 +322,17 @@ create policy "comments_insert" on public.comments for insert with check (
 );
 
 -- Reviews: internal creative QC only
+drop policy if exists "reviews_select" on public.reviews;
 create policy "reviews_select" on public.reviews for select using (
   public.current_user_role() in ('sme', 'art_director', 'team_member') and public.has_project_access(project_id)
 );
+drop policy if exists "reviews_insert" on public.reviews;
 create policy "reviews_insert" on public.reviews for insert with check (
   public.current_user_role() in ('sme', 'art_director')
 );
 
 -- Approvals: client sees client/sme_forward stages; internal sees all
+drop policy if exists "approvals_select" on public.approvals;
 create policy "approvals_select" on public.approvals for select using (
   public.has_project_access(project_id)
   and (
@@ -305,11 +340,13 @@ create policy "approvals_select" on public.approvals for select using (
     or stage in ('sme_forward', 'client')
   )
 );
+drop policy if exists "approvals_insert" on public.approvals;
 create policy "approvals_insert" on public.approvals for insert with check (
   public.has_project_access(project_id) and actor_id = auth.uid()
 );
 
 -- Reports: client sees is_client_visible = true
+drop policy if exists "reports_select" on public.reports;
 create policy "reports_select" on public.reports for select using (
   public.has_project_access(project_id)
   and (
@@ -317,17 +354,21 @@ create policy "reports_select" on public.reports for select using (
     or is_client_visible = true
   )
 );
+drop policy if exists "reports_mutate" on public.reports;
 create policy "reports_mutate" on public.reports for all using (public.can_edit_project(project_id));
 
 -- Notifications: strictly owner
+drop policy if exists "notifications_self" on public.notifications;
 create policy "notifications_self" on public.notifications for all using (user_id = auth.uid());
 
 -- Activity logs: authorized project/client visibility (internal details stay internal)
+drop policy if exists "activity_logs_select" on public.activity_logs;
 create policy "activity_logs_select" on public.activity_logs for select using (
   public.current_user_role() in ('sme', 'art_director')
   or (project_id is not null and public.has_project_access(project_id))
   or (client_id is not null and public.has_client_access(client_id))
 );
+drop policy if exists "activity_logs_insert" on public.activity_logs;
 create policy "activity_logs_insert" on public.activity_logs for insert with check (public.is_active_approved_user());
 
 -- Storage Buckets & Policies
@@ -338,22 +379,23 @@ values
   ('deliverables', 'deliverables', false)
 on conflict (id) do nothing;
 
+drop policy if exists "storage_authenticated_read" on storage.objects;
 create policy "storage_authenticated_read" on storage.objects for select
 using (bucket_id in ('brand-assets', 'project-assets', 'deliverables') and public.is_active_approved_user());
 
+drop policy if exists "storage_internal_upload" on storage.objects;
 create policy "storage_internal_upload" on storage.objects for insert
 with check (
   bucket_id in ('brand-assets', 'project-assets', 'deliverables')
   and public.current_user_role() in ('sme', 'art_director', 'team_member')
 );
 
--- Enable Realtime on operational tables
-alter publication supabase_realtime add table
-  public.projects,
-  public.notifications,
-  public.activity_logs,
-  public.comments,
-  public.deliverables,
-  public.approvals,
-  public.tasks;
+-- Enable Realtime on operational tables (idempotent)
+do $$ begin alter publication supabase_realtime add table public.projects; exception when duplicate_object then null; end $$;
+do $$ begin alter publication supabase_realtime add table public.notifications; exception when duplicate_object then null; end $$;
+do $$ begin alter publication supabase_realtime add table public.activity_logs; exception when duplicate_object then null; end $$;
+do $$ begin alter publication supabase_realtime add table public.comments; exception when duplicate_object then null; end $$;
+do $$ begin alter publication supabase_realtime add table public.deliverables; exception when duplicate_object then null; end $$;
+do $$ begin alter publication supabase_realtime add table public.approvals; exception when duplicate_object then null; end $$;
+do $$ begin alter publication supabase_realtime add table public.tasks; exception when duplicate_object then null; end $$;
 

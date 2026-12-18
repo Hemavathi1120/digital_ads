@@ -1,6 +1,8 @@
-export type RoleKey = "sme" | "art_director" | "team_member" | "client";
+export type RoleKey = "art_director" | "team_member";
 
 export type DepartmentKey = "content_creator" | "web_developer" | "marketing";
+
+export type ClientPublicationStatus = "draft" | "published";
 
 export type ProjectStatus =
   | "available"
@@ -13,6 +15,8 @@ export type ProjectStatus =
   | "sent_to_client"
   | "client_approved"
   | "completed";
+
+export type WorkItemStatus = ProjectStatus;
 
 export type ProjectPriority = "low" | "medium" | "high" | "urgent";
 
@@ -45,6 +49,7 @@ export interface Profile {
   avatarUrl: string | null;
   roleKey: RoleKey;
   departmentKey: DepartmentKey | null;
+  departmentKeys: DepartmentKey[];
   isApproved: boolean;
   isActive: boolean;
   clientId?: string | null;
@@ -60,6 +65,7 @@ export interface ApprovedUserInvitation {
   fullName: string;
   roleKey: RoleKey;
   departmentKey: DepartmentKey | null;
+  departmentKeys: DepartmentKey[];
   clientId: string | null;
   invitedBy: string | null;
   status: InvitationStatus;
@@ -108,6 +114,13 @@ export interface Client {
   brandAssets: ClientFileRef[];
   referenceFiles: ClientFileRef[];
   requirements: string;
+  additionalInstructions: string;
+  deadline: string | null;
+  priority: ProjectPriority;
+  publicationStatus: ClientPublicationStatus;
+  publishedAt: string | null;
+  responsibleArtDirectorId: string | null;
+  artDirectorClaimedAt: string | null;
   createdBy: string | null;
   isActive: boolean;
   assignedMemberIds: string[];
@@ -115,14 +128,92 @@ export interface Client {
   updatedAt: string;
 }
 
+export interface ProjectDepartment {
+  id: string;
+  projectId: string;
+  clientId: string;
+  departmentKey: DepartmentKey;
+  instructions: string;
+  expectedDeliverables: string;
+  deadline: string | null;
+  serviceIds: string[];
+  isPublished: boolean;
+  publishedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkItem {
+  id: string;
+  projectId: string;
+  clientId: string;
+  departmentKey: DepartmentKey;
+  title: string;
+  instructions: string;
+  expectedDeliverables: string;
+  serviceIds: string[];
+  priority: ProjectPriority;
+  deadline: string | null;
+  status: WorkItemStatus;
+  progress: number;
+  ownerId: string | null;
+  claimedAt: string | null;
+  collaboratorIds: string[];
+  blockingReason: string | null;
+  isPublished: boolean;
+  publishedAt: string | null;
+  lastActivityAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EnrichedWorkItem extends WorkItem {
+  owner: Profile | null;
+  collaborators: Profile[];
+  services: ServiceItem[];
+  clientName: string;
+  projectTitle: string;
+  responsibleArtDirector: Profile | null;
+  clientBrief?: {
+    contactPerson: string;
+    website: string | null;
+    logoUrl: string | null;
+    requirements: string;
+    additionalInstructions: string;
+    brandAssets: ClientFileRef[];
+    referenceFiles: ClientFileRef[];
+  } | null;
+}
+
+export interface RepeatReusedContext {
+  sourceCampaignTitle?: string;
+  reuseRequirements?: boolean;
+  reuseBrandAssets?: boolean;
+  reuseReferenceFiles?: boolean;
+  reusedPromptIds?: string[];
+  reusedAssetIds?: string[];
+  reusedReportIds?: string[];
+  reusedFeedbackSummary?: string;
+}
+
 export interface Project {
   id: string;
   clientId: string;
+  parentProjectId?: string | null;
+  campaignNumber?: number;
+  isRepeatCampaign?: boolean;
+  reusedContext?: RepeatReusedContext | null;
   title: string;
   description: string;
   requirements: string;
+  additionalInstructions: string;
   priority: ProjectPriority;
   status: ProjectStatus;
+  publicationStatus: ClientPublicationStatus;
+  publishedAt: string | null;
+  workPublishedAt: string | null;
+  responsibleArtDirectorId: string | null;
+  artDirectorClaimedAt: string | null;
   progress: number;
   deadline: string | null;
   ownerId: string | null;
@@ -136,9 +227,21 @@ export interface Project {
   updatedAt: string;
 }
 
+export interface RecommendedTeamMember {
+  userId: string;
+  fullName: string;
+  email: string;
+  departmentKey: DepartmentKey;
+  priorClientCampaigns: number;
+  completedDeliverables: number;
+  activeWipCount: number;
+  reason: string;
+}
+
 export interface TaskItem {
   id: string;
   projectId: string;
+  workItemId?: string | null;
   title: string;
   description: string;
   status: TaskStatus;
@@ -154,6 +257,8 @@ export interface AssetItem {
   id: string;
   projectId: string;
   clientId: string;
+  workItemId?: string | null;
+  departmentKey?: DepartmentKey | null;
   title: string;
   category: AssetCategory;
   fileUrl: string | null;
@@ -170,6 +275,8 @@ export interface AssetItem {
 export interface PromptRecord {
   id: string;
   projectId: string;
+  workItemId?: string | null;
+  departmentKey?: DepartmentKey | null;
   title: string;
   promptText: string;
   aiTool: string;
@@ -186,6 +293,7 @@ export interface DeliverableVersion {
   id: string;
   deliverableId: string;
   projectId: string;
+  workItemId?: string | null;
   versionNumber: number;
   fileUrl: string | null;
   externalUrl: string | null;
@@ -197,6 +305,8 @@ export interface DeliverableVersion {
 export interface Deliverable {
   id: string;
   projectId: string;
+  workItemId?: string | null;
+  departmentKey?: DepartmentKey | null;
   title: string;
   description: string;
   currentVersionId: string | null;
@@ -210,6 +320,7 @@ export interface Deliverable {
 export interface CommentItem {
   id: string;
   projectId: string;
+  workItemId?: string | null;
   deliverableId: string | null;
   authorId: string;
   body: string;
@@ -220,6 +331,7 @@ export interface CommentItem {
 export interface ReviewItem {
   id: string;
   projectId: string;
+  workItemId?: string | null;
   deliverableId: string | null;
   versionId: string | null;
   reviewerId: string;
@@ -232,6 +344,7 @@ export interface ReviewItem {
 export interface ApprovalRecord {
   id: string;
   projectId: string;
+  workItemId?: string | null;
   deliverableId: string | null;
   versionId: string | null;
   stage: "art_director" | "sme_forward" | "client";
@@ -245,6 +358,8 @@ export interface ReportItem {
   id: string;
   projectId: string;
   clientId: string;
+  workItemId?: string | null;
+  departmentKey?: DepartmentKey | null;
   title: string;
   platform: string;
   metrics: Record<string, string | number>;
@@ -259,6 +374,7 @@ export interface NotificationItem {
   id: string;
   userId: string;
   projectId: string | null;
+  workItemId?: string | null;
   title: string;
   message: string;
   type: "info" | "success" | "warning" | "approval" | "revision";
@@ -271,6 +387,8 @@ export interface ActivityLog {
   id: string;
   projectId: string | null;
   clientId: string | null;
+  workItemId?: string | null;
+  departmentKey?: DepartmentKey | null;
   actorId: string | null;
   actorName: string;
   action: string;
@@ -279,11 +397,18 @@ export interface ActivityLog {
   createdAt: string;
 }
 
+export interface EnrichedClient extends Client {
+  responsibleArtDirector: Profile | null;
+}
+
 export interface EnrichedProject extends Project {
-  client: Client | null;
+  client: EnrichedClient | null;
   owner: Profile | null;
+  responsibleArtDirector: Profile | null;
   collaborators: Profile[];
   services: ServiceItem[];
+  departments: ProjectDepartment[];
+  workItems: EnrichedWorkItem[];
 }
 
 export interface WorkspaceSnapshot {
@@ -293,8 +418,9 @@ export interface WorkspaceSnapshot {
   invitations: ApprovedUserInvitation[];
   departments: Department[];
   services: ServiceItem[];
-  clients: Client[];
+  clients: EnrichedClient[];
   projects: EnrichedProject[];
+  workItems: EnrichedWorkItem[];
   notifications: NotificationItem[];
   activityLogs: ActivityLog[];
 }
@@ -316,33 +442,48 @@ export const ROLE_META: Record<
   RoleKey,
   { label: string; portalPath: string; description: string }
 > = {
-  sme: {
-    label: "SME Administrator",
-    portalPath: "/sme",
-    description: "Central governance, user provisioning, forwarding & agency analytics",
-  },
   art_director: {
     label: "Art Director",
     portalPath: "/art-director",
-    description: "Client onboarding, project creation, ownership & creative QC",
+    description: "Create & publish projects, manage team roles, review deliverables & mark completed",
   },
   team_member: {
     label: "Team Member",
     portalPath: "/team",
-    description: "Project marketplace, claiming, creative production & submissions",
-  },
-  client: {
-    label: "Client",
-    portalPath: "/client",
-    description: "Project overview, approved deliverables & final approvals",
+    description: "View published projects, take ownership, produce work & submit deliverables for review",
   },
 };
 
-export const DEPARTMENT_META: Record<DepartmentKey, { label: string; shortLabel: string }> = {
-  content_creator: { label: "Content Creator", shortLabel: "Content" },
-  web_developer: { label: "Web Developer", shortLabel: "Web Dev" },
-  marketing: { label: "Marketing", shortLabel: "Marketing" },
+export const DEPARTMENT_META: Record<
+  DepartmentKey,
+  { label: string; shortLabel: string; description: string }
+> = {
+  content_creator: {
+    label: "Content Creator",
+    shortLabel: "Content",
+    description: "Graphic design, logo design, AI images, video, motion, copy & brand identity",
+  },
+  web_developer: {
+    label: "Web Developer",
+    shortLabel: "Web Dev",
+    description: "Websites, apps, e-commerce, UI/UX, dashboards, CRM, chatbots & deployment",
+  },
+  marketing: {
+    label: "Marketing",
+    shortLabel: "Marketing",
+    description: "Meta & Google ads, social media, WhatsApp/email, SEO & performance reporting",
+  },
 };
+
+export const PREFERRED_TRACK_OPTIONS: Array<{ key: DepartmentKey; label: string }> = [
+  { key: "content_creator", label: "Content Creator" },
+  { key: "marketing", label: "Marketing" },
+  { key: "web_developer", label: "Developer" },
+];
+
+export function getPreferredTrackLabel(key: DepartmentKey): string {
+  return PREFERRED_TRACK_OPTIONS.find((opt) => opt.key === key)?.label ?? DEPARTMENT_META[key].label;
+}
 
 export const PROJECT_STATUS_META: Record<
   ProjectStatus,
@@ -351,12 +492,11 @@ export const PROJECT_STATUS_META: Record<
   available: { label: "Available", tone: "neutral" },
   claimed: { label: "Claimed", tone: "indigo" },
   in_progress: { label: "In Progress", tone: "indigo" },
-  submitted: { label: "Submitted", tone: "indigo" },
-  art_director_review: { label: "Art Director Review", tone: "indigo" },
+  submitted: { label: "Under Review", tone: "indigo" },
+  art_director_review: { label: "Under Review", tone: "indigo" },
   revision_required: { label: "Revision Required", tone: "amber" },
-  internally_approved: { label: "Internally Approved", tone: "lime" },
-  sent_to_client: { label: "Sent to Client", tone: "indigo" },
-  client_approved: { label: "Client Approved", tone: "lime" },
+  internally_approved: { label: "Approved", tone: "lime" },
+  sent_to_client: { label: "Approved", tone: "lime" },
+  client_approved: { label: "Approved", tone: "lime" },
   completed: { label: "Completed", tone: "lime" },
 };
-

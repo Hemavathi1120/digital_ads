@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth/guards";
 import { createClientRecord, updateClientRecord } from "@/lib/data/repository";
-import { ClientFileRef } from "@/types/domain";
+import { ClientFileRef, ClientPublicationStatus, DepartmentKey, ProjectPriority } from "@/types/domain";
 
 export async function POST(request: Request) {
-  const auth = await requireApiUser(["art_director", "sme"]);
+  const auth = await requireApiUser(["art_director"]);
   if (!auth.ok) return auth.response;
 
   try {
@@ -19,7 +19,12 @@ export async function POST(request: Request) {
       brandAssets?: ClientFileRef[];
       referenceFiles?: ClientFileRef[];
       requirements?: string;
+      additionalInstructions?: string;
+      deadline?: string | null;
+      priority?: ProjectPriority;
+      publicationStatus?: ClientPublicationStatus;
       assignedMemberIds?: string[];
+      preferredDepartments?: DepartmentKey[];
     };
 
     if (!body.businessName?.trim() || !body.contactPerson?.trim() || !body.email?.trim()) {
@@ -40,7 +45,12 @@ export async function POST(request: Request) {
       brandAssets: body.brandAssets ?? [],
       referenceFiles: body.referenceFiles ?? [],
       requirements: body.requirements ?? "",
+      additionalInstructions: body.additionalInstructions ?? "",
+      deadline: body.deadline ?? null,
+      priority: body.priority ?? "medium",
+      publicationStatus: body.publicationStatus ?? "draft",
       assignedMemberIds: body.assignedMemberIds ?? [],
+      preferredDepartments: body.preferredDepartments ?? [],
     });
 
     return NextResponse.json({ client }, { status: 201 });
@@ -53,7 +63,7 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const auth = await requireApiUser(["art_director", "sme"]);
+  const auth = await requireApiUser(["art_director"]);
   if (!auth.ok) return auth.response;
   try {
     const body = (await request.json()) as { id: string } & Record<string, unknown>;
@@ -70,4 +80,3 @@ export async function PATCH(request: Request) {
     );
   }
 }
-

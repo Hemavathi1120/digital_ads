@@ -2,13 +2,20 @@ import { isSupabaseConfigured } from "@/lib/supabase/config";
 import {
   previewAcceptInvitation,
   previewAddComment,
+  previewClaimClientResponsibility,
   previewClaimProject,
+  previewClaimProjectTicket,
+  previewClaimWorkItem,
+  previewComputeRecommendedTeamMembers,
+  previewConfigureProjectDepartments,
   previewCreateAsset,
   previewCreateClient,
   previewCreateProject,
   previewCreatePrompt,
+  previewCreateRepeatCampaign,
   previewCreateReport,
   previewCreateTask,
+  previewGetClientMemoryVault,
   previewGetProjectDetail,
   previewGetWorkspaceSnapshot,
   previewGlobalSearch,
@@ -18,47 +25,60 @@ import {
   previewSmeInviteUser,
   previewSmeManageService,
   previewSmeRevokeInvitation,
+  previewSmeTransferClientOwnership,
   previewSmeUpdateUser,
   previewSubmitDeliverable,
   previewUpdateClient,
   previewUpdateProject,
   previewUpdateTask,
+  previewUpdateWorkItem,
   previewClientApproval,
 } from "./preview-repo";
 import {
+  supabaseClaimClientResponsibility,
   supabaseClaimProject,
+  supabaseClaimWorkItem,
+  supabaseComputeRecommendedTeamMembers,
+  supabaseGetClientMemoryVault,
   supabaseGetProjectDetail,
   supabaseGetWorkspaceSnapshot,
   supabaseInviteUser,
 } from "./supabase-repo";
 import {
   sbAddComment,
+  sbClaimProjectTicket,
   sbClientApproval,
+  sbConfigureProjectDepartments,
   sbCreateAsset,
   sbCreateClient,
   sbCreateProject,
   sbCreatePrompt,
+  sbCreateRepeatCampaign,
   sbCreateReport,
   sbCreateTask,
   sbMarkNotificationsRead,
   sbReviewDeliverable,
   sbSmeForwardToClient,
   sbSmeManageService,
+  sbSmeTransferClientOwnership,
   sbSmeUpdateUser,
   sbSubmitDeliverable,
   sbUpdateClient,
   sbUpdateProject,
   sbUpdateTask,
+  sbUpdateWorkItem,
 } from "./supabase-mutations";
 import {
   AssetCategory,
   Client,
   ClientFileRef,
+  ClientPublicationStatus,
   DepartmentKey,
   Profile,
   ProjectDetailSnapshot,
   ProjectPriority,
   ProjectStatus,
+  RepeatReusedContext,
   RoleKey,
   TaskStatus,
   WorkspaceSnapshot,
@@ -82,6 +102,115 @@ export async function getProjectDetail(
   return previewGetProjectDetail(projectId, user);
 }
 
+export async function claimClientResponsibilityAtomic(clientId: string, user: Profile) {
+  if (isSupabaseConfigured()) {
+    return supabaseClaimClientResponsibility(clientId, user);
+  }
+  return previewClaimClientResponsibility(clientId, user);
+}
+
+export async function claimProjectTicketAtomic(projectId: string, user: Profile) {
+  if (isSupabaseConfigured()) {
+    return sbClaimProjectTicket(projectId, user);
+  }
+  return previewClaimProjectTicket(projectId, user);
+}
+
+export async function getClientMemoryVault(user: Profile, clientId?: string | null) {
+  if (isSupabaseConfigured()) {
+    return supabaseGetClientMemoryVault(user, clientId);
+  }
+  return previewGetClientMemoryVault(user, clientId);
+}
+
+export async function getRecommendedTeamMembers(
+  user: Profile,
+  clientId: string,
+  parentProjectId?: string | null
+) {
+  if (isSupabaseConfigured()) {
+    return supabaseComputeRecommendedTeamMembers(user, clientId, parentProjectId);
+  }
+  return previewComputeRecommendedTeamMembers(user, clientId, parentProjectId);
+}
+
+export async function createRepeatCampaignRecord(
+  user: Profile,
+  input: {
+    clientId: string;
+    sourceProjectId?: string | null;
+    title?: string;
+    requirements: string;
+    additionalInstructions?: string;
+    priority?: ProjectPriority;
+    deadline?: string | null;
+    publicationStatus: ClientPublicationStatus;
+    reusedContext?: RepeatReusedContext;
+    preferredDepartments?: DepartmentKey[];
+  }
+) {
+  if (isSupabaseConfigured()) {
+    return sbCreateRepeatCampaign(user, input);
+  }
+  return previewCreateRepeatCampaign(user, input);
+}
+
+export async function smeTransferClientOwnership(
+  actor: Profile,
+  clientId: string,
+  newArtDirectorId: string | null
+) {
+  if (isSupabaseConfigured()) {
+    return sbSmeTransferClientOwnership(actor, clientId, newArtDirectorId);
+  }
+  return previewSmeTransferClientOwnership(actor, clientId, newArtDirectorId);
+}
+
+export async function configureProjectDepartments(
+  projectId: string,
+  user: Profile,
+  input: {
+    departments: Array<{
+      departmentKey: DepartmentKey;
+      instructions: string;
+      expectedDeliverables: string;
+      deadline: string | null;
+      serviceIds: string[];
+      workTitle?: string;
+    }>;
+    publishWork: boolean;
+  }
+) {
+  if (isSupabaseConfigured()) {
+    return sbConfigureProjectDepartments(projectId, user, input);
+  }
+  return previewConfigureProjectDepartments(projectId, user, input);
+}
+
+export async function claimWorkItemAtomic(workItemId: string, user: Profile) {
+  if (isSupabaseConfigured()) {
+    return supabaseClaimWorkItem(workItemId, user);
+  }
+  return previewClaimWorkItem(workItemId, user);
+}
+
+export async function updateWorkItemRecord(
+  workItemId: string,
+  user: Profile,
+  patch: {
+    status?: ProjectStatus;
+    progress?: number;
+    blockingReason?: string | null;
+    ownerId?: string | null;
+    collaboratorIds?: string[];
+  }
+) {
+  if (isSupabaseConfigured()) {
+    return sbUpdateWorkItem(workItemId, user, patch);
+  }
+  return previewUpdateWorkItem(workItemId, user, patch);
+}
+
 export async function claimProjectAtomic(projectId: string, user: Profile) {
   if (isSupabaseConfigured()) {
     return supabaseClaimProject(projectId, user);
@@ -93,6 +222,9 @@ export async function updateProjectWorkflow(
   projectId: string,
   user: Profile,
   patch: {
+    title?: string;
+    requirements?: string;
+    additionalInstructions?: string;
     status?: ProjectStatus;
     progress?: number;
     blockingReason?: string | null;
@@ -100,6 +232,9 @@ export async function updateProjectWorkflow(
     collaboratorIds?: string[];
     priority?: ProjectPriority;
     deadline?: string | null;
+    clientFeedback?: string | null;
+    publicationStatus?: ClientPublicationStatus;
+    preferredDepartments?: DepartmentKey[];
   }
 ) {
   if (isSupabaseConfigured()) {
@@ -121,7 +256,12 @@ export async function createClientRecord(
     brandAssets?: ClientFileRef[];
     referenceFiles?: ClientFileRef[];
     requirements: string;
+    additionalInstructions?: string;
+    deadline?: string | null;
+    priority?: ProjectPriority;
+    publicationStatus?: ClientPublicationStatus;
     assignedMemberIds: string[];
+    preferredDepartments?: DepartmentKey[];
   }
 ) {
   if (isSupabaseConfigured()) {
@@ -133,7 +273,7 @@ export async function createClientRecord(
 export async function updateClientRecord(
   user: Profile,
   clientId: string,
-  input: Partial<Omit<Client, "id" | "createdAt">>
+  input: Partial<Omit<Client, "id" | "createdAt">> & { preferredDepartments?: DepartmentKey[] }
 ) {
   if (isSupabaseConfigured()) {
     return sbUpdateClient(user, clientId, input);
@@ -152,6 +292,7 @@ export async function createProjectRecord(
     deadline: string | null;
     serviceIds: string[];
     ownerId?: string | null;
+    preferredDepartments?: DepartmentKey[];
   }
 ) {
   if (isSupabaseConfigured()) {
@@ -163,7 +304,7 @@ export async function createProjectRecord(
 export async function createTaskRecord(
   projectId: string,
   user: Profile,
-  input: { title: string; description: string; assignedTo?: string | null; dueDate?: string | null }
+  input: { title: string; description: string; workItemId?: string | null; assignedTo?: string | null; dueDate?: string | null }
 ) {
   if (isSupabaseConfigured()) {
     return sbCreateTask(projectId, user, input);
@@ -184,7 +325,10 @@ export async function createAssetRecord(
   input: {
     title: string;
     category: AssetCategory;
+    workItemId?: string | null;
+    departmentKey?: DepartmentKey | null;
     fileUrl?: string | null;
+    storagePath?: string | null;
     externalUrl?: string | null;
     toolName?: string | null;
     mimeType?: string | null;
@@ -209,6 +353,8 @@ export async function createPromptRecord(
     settings: Record<string, string | number | boolean>;
     outputSummary: string;
     outputUrl?: string | null;
+    workItemId?: string | null;
+    departmentKey?: DepartmentKey | null;
   }
 ) {
   if (isSupabaseConfigured()) {
@@ -222,11 +368,14 @@ export async function submitDeliverableVersion(
   user: Profile,
   input: {
     deliverableId?: string | null;
+    workItemId?: string | null;
     title: string;
     description: string;
     fileUrl?: string | null;
+    storagePath?: string | null;
     externalUrl?: string | null;
     notes: string;
+    isDraft?: boolean;
   }
 ) {
   if (isSupabaseConfigured()) {
@@ -271,7 +420,7 @@ export async function clientApproveDeliverable(
 export async function addCommentRecord(
   projectId: string,
   user: Profile,
-  input: { body: string; isInternal: boolean; deliverableId?: string | null }
+  input: { body: string; isInternal: boolean; deliverableId?: string | null; workItemId?: string | null }
 ) {
   if (isSupabaseConfigured()) {
     return sbAddComment(projectId, user, input);
@@ -289,6 +438,8 @@ export async function createReportRecord(
     reportUrl?: string | null;
     summary: string;
     isClientVisible: boolean;
+    workItemId?: string | null;
+    departmentKey?: DepartmentKey | null;
   }
 ) {
   if (isSupabaseConfigured()) {
@@ -304,6 +455,7 @@ export async function smeInviteUser(
     fullName: string;
     roleKey: RoleKey;
     departmentKey: DepartmentKey | null;
+    departmentKeys?: DepartmentKey[];
     clientId?: string | null;
     clientIds?: string[];
     provisionImmediately?: boolean;
@@ -329,9 +481,11 @@ export async function smeUpdateUser(
   patch: {
     roleKey?: RoleKey;
     departmentKey?: DepartmentKey | null;
+    departmentKeys?: DepartmentKey[];
     isApproved?: boolean;
     isActive?: boolean;
     clientIds?: string[];
+    newPassword?: string;
   }
 ) {
   if (isSupabaseConfigured()) {
@@ -390,10 +544,9 @@ export async function globalSearchWorkspace(user: Profile, query: string) {
     const assetsRes = supabase
       ? await supabase.from("assets").select("*").ilike("title", `%${q}%`).limit(6)
       : { data: [] };
-    const promptsRes =
-      supabase && user.roleKey !== "client"
-        ? await supabase.from("prompts").select("*").ilike("title", `%${q}%`).limit(6)
-        : { data: [] };
+    const promptsRes = supabase
+      ? await supabase.from("prompts").select("*").ilike("title", `%${q}%`).limit(6)
+      : { data: [] };
     return {
       projects: projects.slice(0, 6),
       clients: clients.slice(0, 5),
@@ -403,4 +556,3 @@ export async function globalSearchWorkspace(user: Profile, query: string) {
   }
   return previewGlobalSearch(user, query);
 }
-
