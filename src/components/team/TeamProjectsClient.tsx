@@ -9,53 +9,9 @@ import { ProjectTileCard } from "@/components/projects/ProjectTileCard";
 import { TILE_STAGGER_CONTAINER } from "@/components/tiles/VerticalTile";
 import { Input } from "@/components/ui/input";
 import { useWorkspaceSnapshot } from "@/lib/hooks/useWorkspaceSnapshot";
-import { cn } from "@/lib/utils";
 import { WorkspaceSnapshot } from "@/types/domain";
 
 type TeamTabMode = "all" | "my";
-type TeamStatusFilter =
-  | "all"
-  | "available"
-  | "in_progress"
-  | "under_review"
-  | "revision_required"
-  | "completed";
-
-const TEAM_STATUS_FILTERS: Array<{
-  key: TeamStatusFilter;
-  label: string;
-  match: (p: WorkspaceSnapshot["projects"][number]) => boolean;
-}> = [
-  { key: "all", label: "All Statuses", match: () => true },
-  {
-    key: "available",
-    label: "Available",
-    match: (p) => !p.ownerId && p.status === "available",
-  },
-  {
-    key: "in_progress",
-    label: "In Progress",
-    match: (p) => p.status === "claimed" || p.status === "in_progress",
-  },
-  {
-    key: "under_review",
-    label: "Under Review",
-    match: (p) =>
-      p.status === "submitted" ||
-      p.status === "art_director_review" ||
-      p.status === "internally_approved",
-  },
-  {
-    key: "revision_required",
-    label: "Revision Required",
-    match: (p) => p.status === "revision_required",
-  },
-  {
-    key: "completed",
-    label: "Completed",
-    match: (p) => p.status === "completed",
-  },
-];
 
 export function TeamProjectsClient({
   initial,
@@ -84,7 +40,6 @@ export function TeamProjectsClient({
     router.push(url, { scroll: false });
   }
 
-  const [statusFilter, setStatusFilter] = useState<TeamStatusFilter>("all");
   const [search, setSearch] = useState("");
 
   const myProjects = useMemo(
@@ -99,17 +54,14 @@ export function TeamProjectsClient({
 
   const displayedProjects = useMemo(() => {
     const source = activeTab === "my" ? myProjects : projects;
-    const statusMatcher =
-      TEAM_STATUS_FILTERS.find((f) => f.key === statusFilter)?.match ?? (() => true);
     const q = search.trim().toLowerCase();
+    if (!q) return source;
     return source.filter((p) => {
-      if (!statusMatcher(p)) return false;
-      if (!q) return true;
       const brand = (p.client?.businessName || p.title).toLowerCase();
       const owner = (p.owner?.fullName || "").toLowerCase();
       return brand.includes(q) || owner.includes(q) || p.title.toLowerCase().includes(q);
     });
-  }, [activeTab, myProjects, projects, search, statusFilter]);
+  }, [activeTab, myProjects, projects, search]);
 
   const isMyTab = activeTab === "my";
 
@@ -119,6 +71,10 @@ export function TeamProjectsClient({
       mode={mode}
       initialNotifications={notifications}
       onRealtimeRefresh={refresh}
+      teamActiveTab={activeTab}
+      allTasksCount={projects.length}
+      myTasksCount={myProjects.length}
+      onTeamTabSelect={selectTab}
     >
       <div className="space-y-6">
         {/* Full Hero Section matching Art Director Projects */}
@@ -176,50 +132,6 @@ export function TeamProjectsClient({
           </div>
         </motion.section>
 
-        {/* Standalone Header Bar with All Projects / My Projects + Status Detailings */}
-        <div className="flex flex-col gap-3 rounded-2xl border border-border/80 bg-surface/85 p-3 shadow-xs backdrop-blur-xl lg:flex-row lg:items-center lg:justify-between dark:bg-[#191427]/85">
-          <div className="flex flex-wrap items-center gap-2">
-            {(
-              [
-                { key: "all", label: `All Projects (${projects.length})` },
-                { key: "my", label: `My Projects (${myProjects.length})` },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => selectTab(tab.key)}
-                className={cn(
-                  "rounded-full border px-4 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                  activeTab === tab.key
-                    ? "border-[#3E346F] bg-[#3E346F] text-white shadow-2xs"
-                    : "border-border/80 bg-surface/75 text-muted-foreground hover:bg-muted hover:text-foreground"
-                )}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            {TEAM_STATUS_FILTERS.map((f) => (
-              <button
-                key={f.key}
-                type="button"
-                onClick={() => setStatusFilter(f.key)}
-                className={cn(
-                  "rounded-full border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                  statusFilter === f.key
-                    ? "border-[#592CE5]/40 bg-[#EADFFF] text-[#3E346F] dark:border-[#EADFFF]/25 dark:bg-[#3E346F]/60 dark:text-[#EADFFF]"
-                    : "border-border/80 bg-surface/75 text-muted-foreground hover:bg-muted hover:text-foreground"
-                )}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
         {/* Projects Tile Grid */}
         {displayedProjects.length === 0 ? (
           <div className="rounded-3xl border border-dashed border-border bg-surface/50 p-10 text-center">
@@ -227,14 +139,14 @@ export function TeamProjectsClient({
               {search.trim()
                 ? "No matching projects"
                 : isMyTab
-                ? "No projects claimed yet"
-                : "No published projects yet"}
+                ? "No tasks claimed yet"
+                : "No published tasks yet"}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
               {search.trim()
-                ? "Clear your search query to see projects in this view."
+                ? "Clear your search query to see tasks in this view."
                 : isMyTab
-                ? "Switch to All Projects above and click Take Responsibility inside any available project."
+                ? "Switch to All Tasks in the header and click Take Responsibility inside any available project."
                 : "Published projects created by the Art Director will appear here automatically."}
             </p>
           </div>

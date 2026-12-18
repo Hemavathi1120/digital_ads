@@ -41,6 +41,10 @@ interface AppShellProps {
   backHref?: string;
   backLabel?: string;
   onBack?: () => void;
+  teamActiveTab?: "all" | "my" | null;
+  allTasksCount?: number;
+  myTasksCount?: number;
+  onTeamTabSelect?: (tab: "all" | "my") => void;
   children: React.ReactNode;
 }
 
@@ -52,6 +56,10 @@ export function AppShell({
   backHref,
   backLabel = "Home",
   onBack,
+  teamActiveTab = null,
+  allTasksCount,
+  myTasksCount,
+  onTeamTabSelect,
   children,
 }: AppShellProps) {
   const router = useRouter();
@@ -129,7 +137,7 @@ export function AppShell({
   const unreadCount = notifications.filter((n) => !n.isRead).length;
   const homeHref = ROLE_META[user.roleKey]?.portalPath ?? "/art-director";
   const utilityBtnClass =
-    "flex h-9 w-9 items-center justify-center rounded-full bg-transparent text-muted-foreground transition-all hover:bg-muted/75 hover:text-foreground cursor-pointer";
+    "flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-transparent text-muted-foreground transition-all hover:bg-muted/75 hover:text-foreground cursor-pointer";
 
   return (
     <div className="relative flex min-h-screen flex-col overflow-x-hidden bg-background text-foreground">
@@ -154,11 +162,56 @@ export function AppShell({
 
       {/* Minimal Top Bar (Zero sidebars, zero drawers) */}
       <header className="sticky top-0 z-30 border-b border-border/60 bg-surface/72 shadow-[0_4px_24px_-12px_rgba(21,18,31,0.12)] backdrop-blur-2xl dark:bg-[#130F1F]/78 dark:shadow-black/50">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-3.5">
-            <Link href={homeHref} className="transition-opacity hover:opacity-90 focus:outline-none">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 sm:gap-4 px-4 sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3.5">
+            <Link href={homeHref} className="shrink-0 transition-opacity hover:opacity-90 focus:outline-none">
               <DataI2ILogo />
             </Link>
+
+            {user.roleKey === "team_member" && (
+              <nav
+                aria-label="Team tasks navigation"
+                className="flex items-center gap-1 border-l border-border/60 pl-2 sm:gap-1.5 sm:pl-3.5"
+              >
+                {(
+                  [
+                    { key: "all", label: "All Tasks", count: allTasksCount, href: "/team" },
+                    { key: "my", label: "My Tasks", count: myTasksCount, href: "/team?tab=my" },
+                  ] as const
+                ).map((item) => {
+                  const isActive = teamActiveTab === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() =>
+                        onTeamTabSelect ? onTeamTabSelect(item.key) : router.push(item.href)
+                      }
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap sm:px-3.5 sm:py-1.5 sm:text-xs",
+                        isActive
+                          ? "bg-[#3E346F] text-white shadow-2xs"
+                          : "text-muted-foreground hover:bg-muted/80 hover:text-foreground"
+                      )}
+                    >
+                      <span>{item.label}</span>
+                      {typeof item.count === "number" && (
+                        <span
+                          className={cn(
+                            "hidden rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none sm:inline-block",
+                            isActive
+                              ? "bg-white/20 text-white"
+                              : "bg-muted text-muted-foreground"
+                          )}
+                        >
+                          {item.count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
 
             {(onBack || backHref) && (
               <div className="border-l border-border/60 pl-3">
