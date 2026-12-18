@@ -25,14 +25,10 @@ const supabase = createClient(
 );
 
 const USERS = [
-  { email: "sme@datai2i.com", fullName: "Priya Nair", roleKey: "sme", depts: [] },
-  { email: "hemavathi@gmail.com", fullName: "Hemavathi Rao", roleKey: "art_director", depts: [] },
-  { email: "vikram@datai2i.com", fullName: "Vikram Deshmukh", roleKey: "art_director", depts: [] },
+  { email: "director@gmail.com", fullName: "Art Director", roleKey: "art_director", depts: [] },
   { email: "arjun@datai2i.com", fullName: "Arjun Menon", roleKey: "team_member", depts: ["content_creator"] },
   { email: "meera@datai2i.com", fullName: "Meera Krishnan", roleKey: "team_member", depts: ["web_developer"] },
   { email: "kabir@datai2i.com", fullName: "Kabir Verma", roleKey: "team_member", depts: ["marketing", "content_creator"] },
-  { email: "client@aurabotanics.com", fullName: "Elena Vance", roleKey: "client", depts: [] },
-  { email: "founder@novafintech.io", fullName: "Rohan Kapoor", roleKey: "client", depts: [] },
 ];
 
 async function run() {
@@ -63,7 +59,7 @@ async function run() {
           id: existing.id,
           email: existing.email.toLowerCase(),
           full_name: existing.user_metadata?.full_name || existing.email.split("@")[0],
-          role_key: "sme",
+          role_key: "art_director",
           is_approved: true,
           is_active: true,
         });
@@ -75,9 +71,13 @@ async function run() {
   for (const u of USERS) {
     let found = existingUsers.find((x) => x.email?.toLowerCase() === u.email);
     if (!found) {
+      const seedPassword =
+        u.roleKey === "art_director"
+          ? env.SEED_ART_DIRECTOR_PASSWORD || "ChangeMeOnSeed!2026"
+          : env.SEED_TEAM_PASSWORD || "DataI2I@2026";
       const { data, error } = await supabase.auth.admin.createUser({
         email: u.email,
-        password: "DataI2I@2026",
+        password: seedPassword,
         email_confirm: true,
         user_metadata: { full_name: u.fullName, role_key: u.roleKey },
       });
@@ -94,7 +94,7 @@ async function run() {
       department_key: u.depts[0] ?? null,
       is_approved: true,
       is_active: true,
-      invited_by: userIds["sme@datai2i.com"] ?? null,
+      invited_by: userIds["director@gmail.com"] ?? null,
     });
 
     if (u.depts.length > 0) {
@@ -106,8 +106,8 @@ async function run() {
 
   const { data: existingClients } = await supabase.from("clients").select("id");
   if (!existingClients || existingClients.length === 0) {
-    const smeId = userIds["saidhuhema11@gmail.com"] ?? userIds["sme@datai2i.com"];
-    const adId = userIds["hemavathi@gmail.com"];
+    const adId = userIds["director@gmail.com"];
+    const smeId = adId;
     const nowIso = new Date().toISOString();
 
     const { data: aura } = await supabase
@@ -131,11 +131,13 @@ async function run() {
       .single();
 
     if (aura) {
-      await supabase.from("client_members").upsert({
-        client_id: aura.id,
-        user_id: userIds["client@aurabotanics.com"],
-        access_role: "client_owner",
-      });
+      if (userIds["client@aurabotanics.com"]) {
+        await supabase.from("client_members").upsert({
+          client_id: aura.id,
+          user_id: userIds["client@aurabotanics.com"],
+          access_role: "client_owner",
+        });
+      }
       const { data: proj } = await supabase
         .from("projects")
         .insert({

@@ -169,8 +169,7 @@ export function LoginForm({ previewMode, schemaMissing = false }: LoginFormProps
             against the local preview store until Supabase credentials are provided.
           </p>
           <div className="mt-2.5 grid grid-cols-1 gap-1 rounded-xl bg-white/70 p-2.5 font-mono text-[11px] dark:bg-[#15121F]/60">
-            <div>Art Director Admin: sme@datai2i.com</div>
-            <div>Art Director: hemavathi@gmail.com</div>
+            <div>Art Director: director@gmail.com</div>
             <div>Team (Content): arjun@datai2i.com</div>
             <div>Team (Web Dev): meera@datai2i.com</div>
             <div>Team (Marketing): kabir@datai2i.com</div>
