@@ -66,25 +66,25 @@ export function ProjectTunnel({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <div className="flex flex-wrap items-center gap-2">
           {artDirectorName && (
-            <span>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-surface/75 px-2.5 py-0.5 backdrop-blur-sm">
               Art Director <strong className="font-semibold text-foreground">{artDirectorName}</strong>
             </span>
           )}
-          <span>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-surface/75 px-2.5 py-0.5 backdrop-blur-sm">
             Owner{" "}
             <strong className="font-semibold text-foreground">
               {ownerName || "Unassigned · Available"}
             </strong>
           </span>
-          <span className="inline-flex items-center gap-1">
+          <span className="inline-flex items-center gap-1 px-1">
             <Clock className="h-3.5 w-3.5" />
             Updated {formatDateTime(lastActivityAt)}
           </span>
         </div>
 
-        <span className="rounded-full border border-[#592CE5]/30 bg-[#592CE5]/10 px-3 py-0.5 text-[11px] font-semibold tabular-nums text-[#3E346F] dark:text-[#EADFFF]">
+        <span className="rounded-full border border-[#592CE5]/30 bg-[#592CE5]/12 px-3 py-0.5 text-[11px] font-semibold tabular-nums text-[#3E346F] dark:border-[#EADFFF]/20 dark:text-[#EADFFF]">
           {progress}% Complete
         </span>
       </div>
@@ -148,12 +148,12 @@ export function ProjectTunnel({
                 className={cn(
                   "relative flex items-center justify-between gap-3 rounded-2xl border px-3.5 py-3 ring-1 ring-inset ring-white/25 backdrop-blur-md transition-all md:flex-col md:items-start md:justify-between dark:ring-white/5",
                   done
-                    ? "border-[#D5FA73]/65 bg-[#D5FA73]/14 dark:bg-[#D5FA73]/10"
+                    ? "border-[#D5FA73]/65 bg-[#D5FA73]/16 shadow-2xs dark:bg-[#D5FA73]/12"
                     : revisionActive
-                    ? "border-amber-400/75 bg-amber-50/75 dark:border-amber-500/60 dark:bg-amber-950/35"
+                    ? "border-amber-400/75 bg-amber-50/80 shadow-2xs dark:border-amber-500/60 dark:bg-amber-950/40"
                     : active
-                    ? "border-[#592CE5]/65 bg-[#592CE5]/12 shadow-md shadow-[#592CE5]/10 dark:border-[#EADFFF]/40 dark:bg-[#3E346F]/45"
-                    : "border-border/80 bg-surface/65"
+                    ? "border-[#592CE5]/65 bg-[#592CE5]/14 shadow-md shadow-[#592CE5]/15 ring-[#592CE5]/25 dark:border-[#EADFFF]/40 dark:bg-[#3E346F]/50"
+                    : "border-border/75 bg-surface/65"
                 )}
               >
                 <div className="flex items-center gap-2">

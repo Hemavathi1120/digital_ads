@@ -127,7 +127,7 @@ export function VerticalTile({
           : undefined
       }
       className={cn(
-        "group relative flex aspect-[5/6] w-full flex-col justify-between overflow-hidden rounded-3xl border bg-surface/90 p-4 shadow-[0_6px_24px_-8px_rgba(21,18,31,0.08)] ring-1 ring-inset ring-white/50 backdrop-blur-2xl transition-all duration-300 select-none hover:shadow-[0_18px_38px_-14px_rgba(62,52,111,0.22)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#592CE5] dark:bg-[#191427]/90 dark:ring-white/8 dark:shadow-[0_12px_32px_-12px_rgba(0,0,0,0.55)] dark:hover:shadow-[0_20px_42px_-12px_rgba(89,44,229,0.28)]",
+        "group relative flex aspect-[5/6] w-full flex-col justify-between overflow-hidden rounded-[26px] border bg-surface/92 p-4 shadow-[0_8px_28px_-10px_rgba(21,18,31,0.09)] ring-1 ring-inset ring-white/55 backdrop-blur-2xl transition-all duration-300 select-none hover:shadow-[0_22px_44px_-14px_rgba(62,52,111,0.24)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#592CE5] dark:bg-[#171324]/92 dark:ring-white/8 dark:shadow-[0_14px_34px_-14px_rgba(0,0,0,0.6)] dark:hover:shadow-[0_22px_46px_-12px_rgba(89,44,229,0.32)]",
         interactive && onClick && "cursor-pointer",
         accentBorder,
         className
@@ -136,7 +136,7 @@ export function VerticalTile({
       {/* Top optical specular highlight */}
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-x-8 top-0 z-10 h-px bg-gradient-to-r from-transparent via-white/75 to-transparent dark:via-white/20"
+        className="pointer-events-none absolute inset-x-8 top-0 z-10 h-px bg-gradient-to-r from-transparent via-white/85 to-transparent dark:via-white/25"
       />
       {/* Optional atmospheric studio artwork layer */}
       {backgroundImage && (
@@ -146,11 +146,11 @@ export function VerticalTile({
             src={backgroundImage}
             alt=""
             aria-hidden
-            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-35 transition-all duration-500 group-hover:scale-105 group-hover:opacity-55 dark:opacity-45 dark:group-hover:opacity-65"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-32 transition-all duration-500 group-hover:scale-105 group-hover:opacity-50 dark:opacity-42 dark:group-hover:opacity-60"
           />
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-surface via-surface/80 to-surface/25 dark:from-[#130F1F] dark:via-[#151122]/78 dark:to-[#130F1F]/25"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-surface via-surface/88 to-surface/28 dark:from-[#120E1D] dark:via-[#151123]/82 dark:to-[#120E1D]/28"
           />
         </>
       )}

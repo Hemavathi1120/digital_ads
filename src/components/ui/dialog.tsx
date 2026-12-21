@@ -16,10 +16,10 @@ export function DialogContent({
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[#110E1B]/65 backdrop-blur-md data-[state=open]:animate-in data-[state=closed]:animate-out" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[#0D0A16]/70 backdrop-blur-md data-[state=open]:animate-in data-[state=closed]:animate-out" />
       <DialogPrimitive.Content
         className={cn(
-          "fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-[95vw] max-w-xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-3xl border border-border/90 bg-surface/95 p-6 shadow-2xl shadow-black/20 backdrop-blur-2xl ring-1 ring-inset ring-white/15 focus:outline-none dark:ring-white/10",
+          "fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-[95vw] max-w-xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[28px] border border-border/90 bg-surface/95 p-6 shadow-2xl shadow-[#3E346F]/15 backdrop-blur-2xl ring-1 ring-inset ring-white/30 focus:outline-none dark:bg-[#171324]/95 dark:shadow-black/60 dark:ring-white/10",
           className
         )}
         {...props}

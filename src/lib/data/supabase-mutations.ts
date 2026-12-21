@@ -1181,11 +1181,17 @@ export async function sbCreatePrompt(
     resolvedDeptKey = (wi?.department_key as DepartmentKey) ?? null;
   }
 
-  const { count } = await supabase
+  const normalizedTitle = input.title.trim().toLowerCase();
+  const { data: existingPrompts } = await supabase
     .from("prompts")
-    .select("*", { count: "exact", head: true })
-    .eq("project_id", projectId)
-    .ilike("title", input.title.trim());
+    .select("title, version")
+    .eq("project_id", projectId);
+
+  const maxVersion = (existingPrompts ?? []).reduce((max, row) => {
+    const rowTitle = String(row.title ?? "").trim().toLowerCase();
+    if (rowTitle !== normalizedTitle) return max;
+    return Math.max(max, Number(row.version ?? 1));
+  }, 0);
 
   const { data, error } = await supabase
     .from("prompts")
@@ -1193,14 +1199,14 @@ export async function sbCreatePrompt(
       project_id: projectId,
       work_item_id: input.workItemId ?? null,
       department_key: resolvedDeptKey,
-      title: input.title,
+      title: input.title.trim(),
       prompt_text: input.promptText,
       ai_tool: input.aiTool,
       model: input.model,
       settings: input.settings,
       output_summary: input.outputSummary,
       output_url: input.outputUrl || null,
-      version: (count ?? 0) + 1,
+      version: maxVersion + 1,
       created_by: user.id,
     })
     .select("*")

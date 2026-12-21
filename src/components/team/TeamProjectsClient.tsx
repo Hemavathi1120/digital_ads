@@ -36,6 +36,7 @@ export function TeamProjectsClient({
       : initialTab;
 
   function selectTab(next: TeamTabMode) {
+    if (next === activeTab) return;
     const url = next === "my" ? "/team?tab=my" : "/team";
     router.push(url, { scroll: false });
   }
@@ -58,10 +59,13 @@ export function TeamProjectsClient({
     if (!q) return source;
     return source.filter((p) => {
       const brand = (p.client?.businessName || p.title).toLowerCase();
-      const owner = (p.owner?.fullName || "").toLowerCase();
-      return brand.includes(q) || owner.includes(q) || p.title.toLowerCase().includes(q);
+      const owner = (p.owner?.fullName || p.ownerNameFallback || "").toLowerCase();
+      const matchesMe =
+        p.ownerId === currentUser.id &&
+        (q === "you" || q === "me" || q === "claimed by you" || q === "claimed by me");
+      return brand.includes(q) || owner.includes(q) || p.title.toLowerCase().includes(q) || matchesMe;
     });
-  }, [activeTab, myProjects, projects, search]);
+  }, [activeTab, currentUser.id, myProjects, projects, search]);
 
   const isMyTab = activeTab === "my";
 
@@ -81,19 +85,23 @@ export function TeamProjectsClient({
         <motion.section
           whileHover={{ y: -2 }}
           transition={{ duration: 0.22 }}
-          className="group relative overflow-hidden rounded-3xl border border-[#592CE5]/30 bg-surface/90 shadow-xl shadow-[#3E346F]/8 ring-1 ring-inset ring-white/45 backdrop-blur-2xl dark:border-[#EADFFF]/15 dark:bg-[#191427]/90 dark:ring-white/8 dark:shadow-black/45"
+          className="group relative overflow-hidden rounded-[28px] border border-[#592CE5]/30 bg-surface/92 shadow-[0_14px_38px_-14px_rgba(62,52,111,0.16)] ring-1 ring-inset ring-white/55 backdrop-blur-2xl dark:border-[#EADFFF]/15 dark:bg-[#171324]/92 dark:ring-white/8 dark:shadow-black/50"
         >
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-x-10 top-0 z-10 h-px bg-gradient-to-r from-transparent via-white/80 to-transparent dark:via-white/25"
+          />
           {/* Atmospheric studio backdrop */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={isMyTab ? "/images/tile-production.jpg" : "/images/tile-projects.jpg"}
             alt=""
             aria-hidden
-            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-25 transition-transform duration-500 group-hover:scale-[1.02] dark:opacity-35"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-22 transition-transform duration-500 group-hover:scale-[1.02] dark:opacity-32"
           />
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-0 bg-gradient-to-r from-surface/95 via-surface/85 to-surface/65 dark:from-[#15121F]/95 dark:via-[#15121F]/85 dark:to-[#15121F]/60"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-r from-surface via-surface/88 to-surface/65 dark:from-[#120E1D]/95 dark:via-[#151123]/88 dark:to-[#120E1D]/60"
           />
 
           <div className="relative z-10 p-6 sm:p-7">
@@ -119,8 +127,8 @@ export function TeamProjectsClient({
                 </div>
               </div>
 
-              <div className="relative w-full lg:w-72">
-                <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-muted-foreground" />
+              <div className="group relative w-full lg:w-72">
+                <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-muted-foreground transition-colors group-focus-within:text-[#592CE5] dark:group-focus-within:text-[#EADFFF]" />
                 <Input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
@@ -162,7 +170,9 @@ export function TeamProjectsClient({
               <ProjectTileCard
                 key={`${activeTab}-${project.id}`}
                 project={project}
+                currentUserId={currentUser.id}
                 layoutPrefix={activeTab}
+                projectHrefQuery={activeTab === "my" ? "?from=my" : ""}
               />
             ))}
           </motion.div>

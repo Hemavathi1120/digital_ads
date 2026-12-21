@@ -3,13 +3,13 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --background: #f7f6fb;
+  --background: #f6f5fb;
   --foreground: #15121f;
   --surface: #ffffff;
   --surface-elevated: #ffffff;
   --surface-tint: #eadfff;
-  --border: #e7e2f3;
-  --muted: #f2eefb;
+  --border: #e6e0f4;
+  --muted: #f1ecfb;
   --muted-foreground: #625a7a;
   --primary: #3e346f;
   --primary-foreground: #ffffff;
@@ -24,20 +24,20 @@
 }
 
 .dark {
-  --background: #110e1b;
+  --background: #0f0c18;
   --foreground: #f5f2fc;
-  --surface: #191427;
-  --surface-elevated: #221b35;
+  --surface: #171324;
+  --surface-elevated: #211a34;
   --surface-tint: #2d2547;
-  --border: #2d2545;
-  --muted: #1f1930;
-  --muted-foreground: #a69cc4;
+  --border: #2a2342;
+  --muted: #1e182e;
+  --muted-foreground: #a89ec7;
   --primary: #7c6ee6;
   --primary-foreground: #ffffff;
   --secondary: #554985;
   --secondary-foreground: #ffffff;
   --accent-lime: #d5fa73;
-  --accent-lime-foreground: #15121F;
+  --accent-lime-foreground: #15121f;
   --ring: #8e80f5;
 }
 
@@ -74,6 +74,16 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+::selection {
+  background: #eadfff;
+  color: #24182d;
+}
+
+.dark ::selection {
+  background: #592ce5;
+  color: #ffffff;
+}
+
 h1,
 h2,
 h3,
@@ -81,12 +91,13 @@ h4,
 .font-display,
 .font-heading {
   font-family: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.022em;
 }
 
 .studio-dot-grid {
-  background-image: radial-gradient(color-mix(in srgb, var(--foreground) 12%, transparent) 1px, transparent 1px);
+  background-image: radial-gradient(color-mix(in srgb, var(--foreground) 13%, transparent) 1px, transparent 1px);
   background-size: 24px 24px;
+  mask-image: radial-gradient(ellipse 85% 75% at 50% 35%, black 35%, transparent 100%);
 }
 
 @media (prefers-reduced-motion: reduce) {

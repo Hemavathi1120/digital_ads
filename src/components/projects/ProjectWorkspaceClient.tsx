@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Briefcase,
   CheckCircle2,
+  Copy,
   Download,
   ExternalLink,
   FileText,
@@ -20,6 +21,7 @@ import {
   MessageSquare,
   Pencil,
   Phone,
+  Plus,
   RotateCcw,
   Send,
   ShieldCheck,
@@ -84,6 +86,13 @@ interface ProjectWorkspaceClientProps {
 type WorkspaceTileKey = "brand" | "production" | "review";
 type UploadKind = AssetCategory | "prompt";
 
+interface PromptVersionGroup {
+  key: string;
+  title: string;
+  versions: PromptRecord[];
+  latest: PromptRecord;
+}
+
 const TOOL_OPTIONS = [
   "ChatGPT",
   "Gemini",
@@ -130,8 +139,11 @@ export function ProjectWorkspaceClient({
   const isCollab = project.collaboratorIds.includes(currentUser.id);
   const canEditProduction = isAD || isOwner || isCollab;
 
+  const fromTabParam = searchParams.get("from");
   const homeProjectsHref = isAD
     ? `/art-director?view=projects&client=${encodeURIComponent(project.clientId)}`
+    : fromTabParam === "my"
+    ? "/team?tab=my"
     : "/team";
 
   const tileParam = searchParams.get("tile");
@@ -140,17 +152,33 @@ export function ProjectWorkspaceClient({
       ? tileParam
       : null;
 
+  const pushedTileRef = useRef(false);
+
   const setTileParam = useCallback(
     (nextTile: WorkspaceTileKey | null) => {
-      const url = nextTile
-        ? `/projects/${project.id}?tile=${nextTile}`
-        : `/projects/${project.id}`;
-      router.push(url, { scroll: false });
+      if (nextTile === activeTile) return;
+      if (nextTile !== null) {
+        pushedTileRef.current = true;
+        const suffix = !isAD && fromTabParam === "my" ? "&from=my" : "";
+        router.push(`/projects/${project.id}?tile=${nextTile}${suffix}`, { scroll: false });
+        return;
+      }
+      if (pushedTileRef.current) {
+        pushedTileRef.current = false;
+        router.back();
+        return;
+      }
+      const fallbackUrl =
+        !isAD && fromTabParam === "my"
+          ? `/projects/${project.id}?from=my`
+          : `/projects/${project.id}`;
+      router.replace(fallbackUrl, { scroll: false });
     },
-    [project.id, router]
+    [activeTile, fromTabParam, isAD, project.id, router]
   );
 
-  const uploadPanelOpen = searchParams.get("upload") === "1";
+  const uploadModeParam = searchParams.get("upload");
+  const uploadPanelOpen = uploadModeParam === "1" || uploadModeParam === "prompt";
   const previewAssetId = searchParams.get("asset");
   const previewPromptId = searchParams.get("prompt");
   const selectedDeliverableId = searchParams.get("submission");
@@ -163,12 +191,26 @@ export function ProjectWorkspaceClient({
         else next.set(k, v);
       }
       const qs = next.toString();
-      router.push(qs ? `/projects/${project.id}?${qs}` : `/projects/${project.id}`, {
+      router.replace(qs ? `/projects/${project.id}?${qs}` : `/projects/${project.id}`, {
         scroll: false,
       });
     },
     [project.id, router, searchParams]
   );
+
+  const handleBackToProjectsList = useCallback(() => {
+    try {
+      const markedId = window.sessionStorage.getItem("datai2i:projectReturnProjectId");
+      if (markedId === project.id) {
+        window.sessionStorage.removeItem("datai2i:projectReturnProjectId");
+        router.back();
+        return;
+      }
+    } catch {
+      // Ignore storage restriction
+    }
+    router.push(homeProjectsHref);
+  }, [homeProjectsHref, project.id, router]);
   const profileMap = useMemo(() => new Map(profiles.map((p) => [p.id, p])), [profiles]);
   const teamMembers = useMemo(
     () => profiles.filter((p) => p.roleKey === "team_member" && p.isActive && p.isApproved),
@@ -279,6 +321,7 @@ export function ProjectWorkspaceClient({
   const [uploadTitle, setUploadTitle] = useState("");
   const [uploadComments, setUploadComments] = useState("");
   const [uploadFileUrl, setUploadFileUrl] = useState("");
+  const [uploadFileName, setUploadFileName] = useState("");
   const [uploadStoragePath, setUploadStoragePath] = useState<string | null>(null);
   const [uploadMime, setUploadMime] = useState<string | null>(null);
   const [uploadSize, setUploadSize] = useState<number | null>(null);
@@ -288,15 +331,65 @@ export function ProjectWorkspaceClient({
   const [promptText, setPromptText] = useState("");
   const [uploadingFile, setUploadingFile] = useState(false);
 
+  // Prompt version creation inside expanded prompt tile
+  const [creatingPromptVersion, setCreatingPromptVersion] = useState(false);
+  const [newVerTool, setNewVerTool] = useState("ChatGPT");
+  const [newVerModel, setNewVerModel] = useState("");
+  const [newVerPrompt, setNewVerPrompt] = useState("");
+  const [newVerFileUrl, setNewVerFileUrl] = useState("");
+  const [newVerFileName, setNewVerFileName] = useState("");
+  const [uploadingVerFile, setUploadingVerFile] = useState(false);
+
+  const promptGroups = useMemo<PromptVersionGroup[]>(() => {
+    const map = new Map<string, PromptRecord[]>();
+    for (const p of detail.prompts) {
+      const key = p.title.trim().toLowerCase();
+      const list = map.get(key) ?? [];
+      list.push(p);
+      map.set(key, list);
+    }
+    const groups: PromptVersionGroup[] = [];
+    for (const [key, list] of map.entries()) {
+      const sorted = [...list].sort(
+        (a, b) => a.version - b.version || a.createdAt.localeCompare(b.createdAt)
+      );
+      const latest = sorted[sorted.length - 1];
+      groups.push({
+        key,
+        title: latest.title,
+        versions: sorted,
+        latest,
+      });
+    }
+    return groups.sort((a, b) => b.latest.createdAt.localeCompare(a.latest.createdAt));
+  }, [detail.prompts]);
+
   const previewAsset: AssetItem | null =
     detail.assets.find((a) => a.id === previewAssetId) ?? null;
-  const previewPrompt: PromptRecord | null =
-    detail.prompts.find((p) => p.id === previewPromptId) ?? null;
+  const previewPromptGroup: PromptVersionGroup | null =
+    promptGroups.find((g) => g.versions.some((v) => v.id === previewPromptId)) ?? null;
+  const selectedPromptVersion: PromptRecord | null = previewPromptGroup
+    ? previewPromptGroup.versions.find((v) => v.id === previewPromptId) ??
+      previewPromptGroup.latest
+    : null;
 
-  async function handleFileSelect(files: FileList | null, target: "asset" | "deliverable") {
+  const matchingUploadPromptGroup = useMemo(() => {
+    const q = uploadTitle.trim().toLowerCase();
+    if (!q) return null;
+    return promptGroups.find((g) => g.key === q) ?? null;
+  }, [promptGroups, uploadTitle]);
+
+  async function handleFileSelect(
+    files: FileList | null,
+    target: "asset" | "deliverable" | "prompt_version"
+  ) {
     const file = files?.[0];
     if (!file) return;
-    setUploadingFile(true);
+    if (target === "prompt_version") {
+      setUploadingVerFile(true);
+    } else {
+      setUploadingFile(true);
+    }
     try {
       const fd = new FormData();
       fd.append("file", file);
@@ -316,8 +409,12 @@ export function ProjectWorkspaceClient({
       if (target === "deliverable") {
         setDelivFileUrl(data.url);
         if (!delivTitle) setDelivTitle(file.name);
+      } else if (target === "prompt_version") {
+        setNewVerFileUrl(data.url);
+        setNewVerFileName(file.name);
       } else {
         setUploadFileUrl(data.url);
+        setUploadFileName(file.name);
         setUploadStoragePath(data.storagePath ?? null);
         setUploadMime(data.mimeType ?? file.type);
         setUploadSize(data.size ?? file.size);
@@ -325,7 +422,63 @@ export function ProjectWorkspaceClient({
       }
       toast({ title: "File ready", description: `${file.name} uploaded.`, variant: "success" });
     } finally {
-      setUploadingFile(false);
+      if (target === "prompt_version") {
+        setUploadingVerFile(false);
+      } else {
+        setUploadingFile(false);
+      }
+    }
+  }
+
+  function openNewVersionForm(base: PromptRecord) {
+    setNewVerTool(base.aiTool);
+    setNewVerModel(base.model);
+    setNewVerPrompt(base.promptText);
+    setNewVerFileUrl("");
+    setNewVerFileName("");
+    setCreatingPromptVersion(true);
+  }
+
+  async function handleSavePromptVersion(e: React.FormEvent) {
+    e.preventDefault();
+    if (!previewPromptGroup) return;
+    if (!newVerPrompt.trim()) {
+      toast({ title: "Prompt text required", variant: "warning" });
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/projects/${project.id}/prompts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: previewPromptGroup.title,
+          promptText: newVerPrompt,
+          aiTool: newVerTool,
+          model: newVerModel,
+          settings: newVerFileName ? { fileName: newVerFileName } : {},
+          outputSummary: "",
+          outputUrl: newVerFileUrl || null,
+        }),
+      });
+      const data = (await res.json()) as { prompt?: PromptRecord; error?: string };
+      if (!res.ok) {
+        toast({ title: "Save failed", description: data.error, variant: "error" });
+        return;
+      }
+      setCreatingPromptVersion(false);
+      setNewVerFileUrl("");
+      setNewVerFileName("");
+      await refreshDetail();
+      if (data.prompt?.id) {
+        setOverlayParam({ prompt: data.prompt.id });
+      }
+      toast({
+        title: `Version ${data.prompt?.version ?? previewPromptGroup.latest.version + 1} saved`,
+        variant: "success",
+      });
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -351,9 +504,9 @@ export function ProjectWorkspaceClient({
             promptText,
             aiTool: promptTool,
             model: promptModel,
-            settings: uploadComments ? { comments: uploadComments } : {},
-            outputSummary: uploadComments || "Production prompt record",
-            outputUrl: uploadFileUrl || uploadExternalUrl || null,
+            settings: uploadFileName ? { fileName: uploadFileName } : {},
+            outputSummary: "",
+            outputUrl: uploadFileUrl || null,
           }),
         });
         const data = (await res.json()) as { error?: string };
@@ -386,6 +539,7 @@ export function ProjectWorkspaceClient({
       setUploadTitle("");
       setUploadComments("");
       setUploadFileUrl("");
+      setUploadFileName("");
       setUploadStoragePath(null);
       setUploadMime(null);
       setUploadSize(null);
@@ -563,6 +717,33 @@ export function ProjectWorkspaceClient({
   const isCompleted = project.status === "completed";
   const isRevision = project.status === "revision_required";
   const isDraft = project.publicationStatus === "draft";
+  const hasClaimRecord = Boolean(project.ownerId || project.ownerNameFallback);
+  const completedFallbackWorker =
+    !hasClaimRecord && (isCompleted || project.status === "internally_approved")
+      ? project.collaborators[0] ?? project.responsibleArtDirector ?? null
+      : null;
+  const effectiveWorker = project.owner ?? completedFallbackWorker;
+  const effectiveWorkerId = project.ownerId ?? completedFallbackWorker?.id ?? null;
+  const effectiveWorkerName = effectiveWorker?.fullName || project.ownerNameFallback || "";
+  const isWorkedByMe = Boolean(effectiveWorkerId && effectiveWorkerId === currentUser.id);
+  const claimedDisplayLabel = hasClaimRecord
+    ? isWorkedByMe
+      ? "Claimed by you"
+      : effectiveWorkerName
+      ? `Claimed by ${effectiveWorkerName}`
+      : "Claimed"
+    : completedFallbackWorker
+    ? isWorkedByMe
+      ? "Claimed by you"
+      : `Claimed by ${completedFallbackWorker.fullName}`
+    : !isDraft && project.status !== "available"
+    ? isCompleted
+      ? "Completed"
+      : "Claimed"
+    : "Unassigned";
+  const tunnelOwnerName = isWorkedByMe
+    ? "You"
+    : effectiveWorkerName || (!isDraft && project.status !== "available" ? "Claimed" : null);
   const statusLabel = isDraft
     ? "Draft"
     : !project.ownerId && project.status === "available"
@@ -575,8 +756,7 @@ export function ProjectWorkspaceClient({
       mode={mode}
       initialNotifications={notifications}
       onRealtimeRefresh={refreshDetail}
-      onBack={activeTile ? () => setTileParam(null) : undefined}
-      backHref={activeTile ? undefined : homeProjectsHref}
+      onBack={activeTile ? () => setTileParam(null) : handleBackToProjectsList}
       backLabel={activeTile ? "Project Tiles" : "Projects"}
     >
       {/* Immediately Visible Project Header + Live Progress Tunnel */}
@@ -584,8 +764,12 @@ export function ProjectWorkspaceClient({
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.28 }}
-        className="relative mb-7 overflow-hidden rounded-3xl border border-border/80 bg-surface/85 p-5 shadow-xl shadow-[#3E346F]/5 backdrop-blur-2xl sm:p-6 dark:bg-[#1A1529]/85 dark:shadow-black/35"
+        className="relative mb-7 overflow-hidden rounded-[28px] border border-border/80 bg-surface/90 p-5 shadow-[0_14px_38px_-14px_rgba(62,52,111,0.14)] ring-1 ring-inset ring-white/50 backdrop-blur-2xl sm:p-6 dark:bg-[#171324]/90 dark:ring-white/8 dark:shadow-black/45"
       >
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-10 top-0 z-10 h-px bg-gradient-to-r from-transparent via-white/80 to-transparent dark:via-white/25"
+        />
         {/* Subtle top ambient optical glow */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
@@ -644,21 +828,30 @@ export function ProjectWorkspaceClient({
               )}
               {currentUser.roleKey === "team_member" &&
                 project.publicationStatus === "published" &&
-                !project.ownerId && (
+                project.status === "available" &&
+                !project.ownerId &&
+                !project.ownerNameFallback && (
                   <Button size="sm" disabled={busy} onClick={() => void handleClaimProject()}>
                     <UserCheck className="mr-1.5 h-4 w-4" />
                     Take Responsibility
                   </Button>
                 )}
-              {project.ownerId && (
-                <div className="inline-flex items-center gap-2 rounded-full border border-[#592CE5]/30 bg-surface/80 px-3 py-1 text-xs font-semibold text-foreground shadow-2xs backdrop-blur-md dark:border-[#EADFFF]/20 dark:bg-[#15121F]/80">
+              {(effectiveWorkerId || effectiveWorkerName || (!isDraft && project.status !== "available")) && (
+                <div
+                  className={cn(
+                    "inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold shadow-2xs backdrop-blur-md",
+                    isWorkedByMe
+                      ? "border-[#95C91A]/55 bg-[#D5FA73]/25 text-foreground dark:border-[#D5FA73]/45 dark:bg-[#D5FA73]/15 dark:text-[#D5FA73]"
+                      : "border-[#592CE5]/30 bg-surface/80 text-foreground dark:border-[#EADFFF]/20 dark:bg-[#15121F]/80"
+                  )}
+                >
                   <Avatar
-                    name={project.owner?.fullName || "Team Member"}
-                    src={project.owner?.avatarUrl}
+                    name={effectiveWorkerName || claimedDisplayLabel}
+                    src={effectiveWorker?.avatarUrl}
                     size="sm"
                     className="h-5 w-5 text-[9px]"
                   />
-                  <span>Claimed by {project.owner?.fullName || "Team Member"}</span>
+                  <span>{claimedDisplayLabel}</span>
                 </div>
               )}
               <Badge
@@ -692,7 +885,7 @@ export function ProjectWorkspaceClient({
             status={project.status}
             publicationStatus={project.publicationStatus}
             progress={project.progress}
-            ownerName={project.owner?.fullName ?? null}
+            ownerName={tunnelOwnerName}
             artDirectorName={project.responsibleArtDirector?.fullName ?? null}
             publishedAt={project.publishedAt}
             claimedAt={project.claimedAt}
@@ -762,7 +955,7 @@ export function ProjectWorkspaceClient({
                 ariaLabel="Open Production Workspace"
                 topRight={
                   <Badge variant="indigo">
-                    {detail.assets.length + detail.prompts.length} Items
+                    {detail.assets.length + promptGroups.length} Items
                   </Badge>
                 }
                 visual={
@@ -807,7 +1000,7 @@ export function ProjectWorkspaceClient({
                       Assignment, Review &amp; Approval
                     </h2>
                     <p className="mt-0.5 text-xs text-muted-foreground truncate">
-                      {project.owner?.fullName || "Unassigned"}
+                      {claimedDisplayLabel}
                     </p>
                   </div>
                 }
@@ -820,7 +1013,7 @@ export function ProjectWorkspaceClient({
             key="ws-brand"
             layoutId="ws-tile-brand"
             transition={LIVING_SPRING}
-            className="rounded-3xl border border-border bg-surface/90 p-6 shadow-xl backdrop-blur-xl sm:p-8 space-y-6 text-xs"
+            className="rounded-[28px] border border-border/85 bg-surface/92 p-6 shadow-xl ring-1 ring-inset ring-white/45 backdrop-blur-xl sm:p-8 space-y-6 text-xs dark:bg-[#171324]/92 dark:ring-white/8"
           >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-4">
               <div>
@@ -1112,7 +1305,7 @@ export function ProjectWorkspaceClient({
             key="ws-production"
             layoutId="ws-tile-production"
             transition={LIVING_SPRING}
-            className="space-y-6 rounded-3xl border border-border bg-surface/90 p-6 shadow-xl backdrop-blur-xl sm:p-8"
+            className="space-y-6 rounded-[28px] border border-border/85 bg-surface/92 p-6 shadow-xl ring-1 ring-inset ring-white/45 backdrop-blur-xl sm:p-8 dark:bg-[#171324]/92 dark:ring-white/8"
           >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-4">
               <div>
@@ -1121,87 +1314,140 @@ export function ProjectWorkspaceClient({
                 </h2>
                 <p className="text-xs text-muted-foreground">
                   {canEditProduction
-                    ? "Use the Upload Content vertical tile to add files, prompts, and links, or select any media tile to preview."
+                    ? "Create separate prompts (starting as Version 1) and open any tile to inspect or add new versions."
                     : "Read-only gallery view. Only the project owner can upload or modify production content."}
                 </p>
               </div>
-              <Badge variant="indigo">
-                {detail.assets.length + detail.prompts.length} Saved Items
-              </Badge>
+              <div className="flex flex-wrap items-center gap-2">
+                {canEditProduction && (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setUploadCategory("prompt");
+                      setOverlayParam({ upload: "prompt" });
+                    }}
+                  >
+                    <Plus className="mr-1.5 h-3.5 w-3.5" />
+                    New Prompt (Version 1)
+                  </Button>
+                )}
+                <Badge variant="indigo">
+                  {detail.assets.length + promptGroups.length} Saved Items
+                </Badge>
+              </div>
             </div>
 
-            {/* Vertical Tile Gallery (Upload Content tile + Media Tiles + Prompt Tiles) */}
+            {/* Vertical Tile Gallery (Prompt Version Tiles + Media Tiles) */}
             <motion.div
               variants={TILE_STAGGER_CONTAINER}
               initial="hidden"
               animate="show"
               className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
             >
-              {canEditProduction && (
-                <motion.div variants={TILE_STAGGER_ITEM}>
-                  <VerticalTile
-                    onClick={() => setOverlayParam({ upload: "1" })}
-                    accent="indigo"
-                    backgroundImage="/images/tile-production.jpg"
-                    ariaLabel="Upload Content"
-                    className="border-dashed border-[#592CE5]/45 bg-[#592CE5]/5 dark:bg-[#3E346F]/20"
-                    topRight={<Badge variant="indigo">Upload</Badge>}
-                    visual={
-                      <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-[#592CE5]/40 bg-surface/85 text-[#592CE5] shadow-md backdrop-blur-md dark:bg-[#15121F]/75 dark:text-[#EADFFF]">
-                        <Upload className="h-8 w-8" />
-                      </div>
-                    }
-                    footer={
-                      <div>
-                        <h3 className="font-heading text-base font-semibold text-foreground">
-                          Upload Content
-                        </h3>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          Images, videos, prompts &amp; links
-                        </p>
-                      </div>
-                    }
-                  />
-                </motion.div>
-              )}
+              {/* Saved Prompt Vertical Tiles (One tile per separate prompt, titled Version 1 on initial save) */}
+              {promptGroups.map((group) => {
+                const pr = group.latest;
+                const fileUrl = pr.outputUrl;
+                const fileName =
+                  typeof pr.settings?.fileName === "string" ? pr.settings.fileName : null;
+                const hasImageBg = Boolean(fileUrl && isImageUrl(fileUrl));
+                return (
+                  <motion.div key={`prompt-group-${group.key}`} variants={TILE_STAGGER_ITEM}>
+                    <VerticalTile
+                      layoutId={`media-prompt-${group.key}`}
+                      onClick={() => {
+                        setCreatingPromptVersion(false);
+                        setOverlayParam({ prompt: pr.id });
+                      }}
+                      accent="indigo"
+                      backgroundImage={hasImageBg ? fileUrl : "/images/tile-production.jpg"}
+                      ariaLabel={`Open prompt ${group.title} Version ${pr.version}`}
+                      topLeft={
+                        <span className="inline-flex max-w-[125px] items-center gap-1.5 rounded-full border border-[#592CE5]/30 bg-surface/85 px-2.5 py-1 text-[11px] font-semibold text-[#592CE5] shadow-2xs backdrop-blur-md dark:border-[#EADFFF]/20 dark:bg-[#15121F]/80 dark:text-[#EADFFF]">
+                          <Sparkles className="h-3 w-3 shrink-0" />
+                          <span className="truncate">{pr.aiTool}</span>
+                        </span>
+                      }
+                      topRight={
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#3E346F]/25 bg-[#3E346F] px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs dark:border-[#D5FA73]/30 dark:bg-[#592CE5]">
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#D5FA73]" />
+                          Version {pr.version}
+                        </span>
+                      }
+                      visual={
+                        <div className="flex w-full flex-col gap-2.5 rounded-2xl border border-border/80 bg-surface/85 p-3.5 text-left shadow-sm backdrop-blur-xl dark:border-white/10 dark:bg-[#15121F]/80">
+                          {/* Model row */}
+                          <div className="flex items-center justify-between gap-2 border-b border-border/50 pb-2 text-[11px]">
+                            <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                              Model
+                            </span>
+                            <span className="truncate font-medium text-foreground">
+                              {pr.model || "Default"}
+                            </span>
+                          </div>
 
-              {/* Saved Prompt Vertical Tiles */}
-              {detail.prompts.map((pr) => (
-                <motion.div key={`prompt-${pr.id}`} variants={TILE_STAGGER_ITEM}>
-                  <VerticalTile
-                    layoutId={`media-prompt-${pr.id}`}
-                    onClick={() => setOverlayParam({ prompt: pr.id })}
-                    accent="indigo"
-                    ariaLabel={`Preview prompt ${pr.title}`}
-                    topRight={<Badge variant="indigo">Prompt · v{pr.version}</Badge>}
-                    visual={
-                      <div className="w-full space-y-2 rounded-2xl border border-border bg-muted/45 p-3 text-left">
-                        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#592CE5] dark:text-[#EADFFF]">
-                          <Sparkles className="h-3.5 w-3.5" />
-                          <span>{pr.aiTool}</span>
+                          {/* Prompt snippet */}
+                          <p className="line-clamp-3 font-mono text-[11px] leading-relaxed text-foreground/90">
+                            {pr.promptText}
+                          </p>
+
+                          {/* Attached File preview pill */}
+                          <div className="flex items-center gap-2 rounded-xl border border-border/70 bg-muted/45 px-2.5 py-1.5">
+                            {fileUrl ? (
+                              <>
+                                {isImageUrl(fileUrl) ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img
+                                    src={fileUrl}
+                                    alt={group.title}
+                                    className="h-6 w-6 shrink-0 rounded-md object-cover"
+                                  />
+                                ) : isVideoUrl(fileUrl) ? (
+                                  <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#15121F] text-[#D5FA73]">
+                                    <Film className="h-3.5 w-3.5" />
+                                  </div>
+                                ) : (
+                                  <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-surface text-foreground">
+                                    <FileText className="h-3.5 w-3.5" />
+                                  </div>
+                                )}
+                                <span className="truncate text-[11px] font-medium text-foreground">
+                                  {fileName || "Attached file"}
+                                </span>
+                              </>
+                            ) : (
+                              <span className="text-[10px] text-muted-foreground">
+                                No file attached
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <p className="line-clamp-3 font-mono text-[11px] leading-relaxed text-foreground/90">
-                          {pr.promptText}
-                        </p>
-                      </div>
-                    }
-                    footer={
-                      <div className="space-y-1">
-                        <h3 className="font-heading text-sm font-semibold text-foreground line-clamp-1">
-                          {pr.title}
-                        </h3>
-                        <p className="text-[11px] text-muted-foreground line-clamp-1">
-                          {pr.outputSummary || pr.model || "Saved prompt"}
-                        </p>
-                        <div className="flex items-center justify-between text-[10px] text-muted-foreground/80">
-                          <span>{pr.createdBy ? profileMap.get(pr.createdBy)?.fullName ?? "Member" : "Member"}</span>
-                          <span>v{pr.version}</span>
+                      }
+                      footer={
+                        <div className="space-y-1">
+                          <h3 className="font-heading text-base font-bold text-foreground line-clamp-1">
+                            {group.title}
+                          </h3>
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="font-semibold text-[#592CE5] dark:text-[#D5FA73]">
+                              Version {pr.version}
+                              {group.versions.length > 1
+                                ? ` · ${group.versions.length} versions`
+                                : ""}
+                            </span>
+                            <span className="truncate text-[10px] text-muted-foreground">
+                              {pr.createdBy
+                                ? profileMap.get(pr.createdBy)?.fullName ?? "Member"
+                                : "Member"}{" "}
+                              · {formatRelativeTime(pr.createdAt)}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                    }
-                  />
-                </motion.div>
-              ))}
+                      }
+                    />
+                  </motion.div>
+                );
+              })}
 
               {/* Saved Media & Link Vertical Tiles */}
               {detail.assets.map((asset) => {
@@ -1265,10 +1511,12 @@ export function ProjectWorkspaceClient({
               })}
             </motion.div>
 
-            {detail.assets.length === 0 && detail.prompts.length === 0 && !canEditProduction && (
-              <p className="py-6 text-center text-xs text-muted-foreground">
-                No production assets or prompts have been uploaded yet.
-              </p>
+            {detail.assets.length === 0 && promptGroups.length === 0 && (
+              <div className="rounded-3xl border border-dashed border-border bg-muted/20 p-10 text-center text-xs text-muted-foreground">
+                {canEditProduction
+                  ? "No prompts saved yet. Click New Prompt (Version 1) above to create one."
+                  : "No production assets or prompts have been uploaded yet."}
+              </div>
             )}
           </motion.div>
         ) : (
@@ -1277,7 +1525,7 @@ export function ProjectWorkspaceClient({
             key="ws-review"
             layoutId="ws-tile-review"
             transition={LIVING_SPRING}
-            className="space-y-6 rounded-3xl border border-border bg-surface/90 p-6 shadow-xl backdrop-blur-xl sm:p-8 text-xs"
+            className="space-y-6 rounded-[28px] border border-border/85 bg-surface/92 p-6 shadow-xl ring-1 ring-inset ring-white/45 backdrop-blur-xl sm:p-8 text-xs dark:bg-[#171324]/92 dark:ring-white/8"
           >
             {/* Compact Header */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-4">
@@ -1301,7 +1549,7 @@ export function ProjectWorkspaceClient({
                     variant="outline"
                     onClick={() => setManageOwnerOpen((v) => !v)}
                   >
-                    Owner: {project.owner?.fullName || "Unassigned"}
+                    Owner: {tunnelOwnerName || "Unassigned"}
                   </Button>
                 )}
                 {isAD && !isCompleted && (
@@ -1317,9 +1565,9 @@ export function ProjectWorkspaceClient({
             {isAD && manageOwnerOpen && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-muted/30 p-3.5">
                 <div className="flex items-center gap-2.5">
-                  <Avatar name={project.owner?.fullName || "Unassigned"} size="sm" />
+                  <Avatar name={effectiveWorkerName || "Unassigned"} size="sm" />
                   <span className="font-medium text-foreground">
-                    {project.owner?.fullName || "Unassigned"}
+                    {tunnelOwnerName || "Unassigned"}
                     {project.claimedAt ? ` · Claimed ${formatDateTime(project.claimedAt)}` : ""}
                   </span>
                 </div>
@@ -1607,45 +1855,66 @@ export function ProjectWorkspaceClient({
         )}
       </AnimatePresence>
 
-      {/* ── UPLOAD CONTENT ANIMATED PANEL (from Upload Content Tile) ── */}
+      {/* ── CREATE PROMPT / UPLOAD MEDIA ANIMATED PANEL ── */}
       <Dialog
         open={uploadPanelOpen}
-        onOpenChange={(open) => setOverlayParam({ upload: open ? "1" : null })}
+        onOpenChange={(open) =>
+          setOverlayParam({ upload: open ? (uploadCategory === "prompt" ? "prompt" : "1") : null })
+        }
       >
         <DialogContent className="max-w-lg rounded-3xl">
           <DialogHeader>
-            <DialogTitle>Upload Content</DialogTitle>
+            <DialogTitle>
+              {uploadModeParam === "prompt" || uploadCategory === "prompt"
+                ? `New Prompt (Version ${matchingUploadPromptGroup ? matchingUploadPromptGroup.latest.version + 1 : 1})`
+                : "Upload File / Link"}
+            </DialogTitle>
             <DialogDescription>
-              Add creative assets, prompts, videos, code repositories, or marketing links.
+              {uploadModeParam === "prompt" || uploadCategory === "prompt"
+                ? "Save a prompt record with Title, Tool, Model, Prompt, and File."
+                : "Add creative assets, videos, documents, code repositories, or marketing links."}
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handleSaveUploadContent} className="space-y-4 text-xs">
-            <div>
-              <label className="mb-1 block font-medium">Upload Category</label>
-              <Select
-                value={uploadCategory}
-                onChange={(e) => setUploadCategory(e.target.value as UploadKind)}
-              >
-                <option value="image">Image / Creative</option>
-                <option value="video">Video / Ad / Reel</option>
-                <option value="prompt">Prompt &amp; AI Settings</option>
-                <option value="design">Design File</option>
-                <option value="document">Document</option>
-                <option value="website">Website Preview Link</option>
-                <option value="code">GitHub / Repository Link</option>
-                <option value="deployment">Deployment Link</option>
-                <option value="marketing">Marketing Report / Link</option>
-              </Select>
-            </div>
+            {uploadModeParam !== "prompt" && (
+              <div>
+                <label className="mb-1 block font-medium">Upload Category</label>
+                <Select
+                  value={uploadCategory}
+                  onChange={(e) => setUploadCategory(e.target.value as UploadKind)}
+                >
+                  <option value="image">Image / Creative</option>
+                  <option value="video">Video / Ad / Reel</option>
+                  <option value="prompt">Prompt &amp; AI Settings</option>
+                  <option value="design">Design File</option>
+                  <option value="document">Document</option>
+                  <option value="website">Website Preview Link</option>
+                  <option value="code">GitHub / Repository Link</option>
+                  <option value="deployment">Deployment Link</option>
+                  <option value="marketing">Marketing Report / Link</option>
+                </Select>
+              </div>
+            )}
 
             <div>
-              <label className="mb-1 block font-medium">Title *</label>
+              <div className="mb-1 flex items-center justify-between">
+                <label className="font-medium">Title *</label>
+                {uploadCategory === "prompt" && (
+                  <Badge variant="indigo">
+                    Version {matchingUploadPromptGroup ? matchingUploadPromptGroup.latest.version + 1 : 1}
+                  </Badge>
+                )}
+              </div>
               <Input
                 required
                 value={uploadTitle}
                 onChange={(e) => setUploadTitle(e.target.value)}
-                placeholder="e.g. Hero Ad v2, Staging Build, Scene 1 Prompt"
+                placeholder={
+                  uploadCategory === "prompt"
+                    ? "e.g. Hero Video Prompt, Ad Copy Hook"
+                    : "e.g. Hero Ad v2, Staging Build, Scene 1 Prompt"
+                }
               />
             </div>
 
@@ -1663,35 +1932,63 @@ export function ProjectWorkspaceClient({
                     </Select>
                   </div>
                   <div>
-                    <label className="mb-1 block font-medium">Model / Settings</label>
+                    <label className="mb-1 block font-medium">Model</label>
                     <Input
                       value={promptModel}
                       onChange={(e) => setPromptModel(e.target.value)}
-                      placeholder="e.g. Veo 3 · 16:9"
+                      placeholder="e.g. Veo 3 · 16:9, GPT-4o"
                     />
                   </div>
                 </div>
                 <div>
-                  <label className="mb-1 block font-medium">Prompt Input *</label>
+                  <label className="mb-1 block font-medium">Prompt *</label>
                   <Textarea
                     required
-                    rows={3}
+                    rows={4}
                     value={promptText}
                     onChange={(e) => setPromptText(e.target.value)}
-                    placeholder="Full prompt text, parameters, seed..."
+                    placeholder="Enter full prompt text..."
                   />
                 </div>
-                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-2xl border border-dashed border-border p-3 hover:bg-muted/40">
-                  <Upload className="h-4 w-4 text-muted-foreground" />
-                  <span>{uploadFileUrl ? "Output Media Attached" : "Attach Optional Output Media"}</span>
-                  <input
-                    type="file"
-                    accept="image/*,video/*"
-                    className="hidden"
-                    disabled={uploadingFile}
-                    onChange={(e) => void handleFileSelect(e.target.files, "asset")}
-                  />
-                </label>
+                <div>
+                  <label className="mb-1 block font-medium">File</label>
+                  <label
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      void handleFileSelect(e.dataTransfer.files, "asset");
+                    }}
+                    className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-muted/20 p-4 text-center hover:border-[#592CE5]/50"
+                  >
+                    <Upload className="mb-1 h-4 w-4 text-muted-foreground" />
+                    <span className="font-medium text-foreground">
+                      {uploadingFile
+                        ? "Uploading..."
+                        : uploadFileUrl
+                        ? `Attached: ${uploadFileName || "File ready"}`
+                        : "Drag & drop or click to attach file"}
+                    </span>
+                    <input
+                      type="file"
+                      className="hidden"
+                      disabled={uploadingFile}
+                      onChange={(e) => void handleFileSelect(e.target.files, "asset")}
+                    />
+                  </label>
+                  {uploadFileUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUploadFileUrl("");
+                        setUploadFileName("");
+                        setUploadStoragePath(null);
+                      }}
+                      className="mt-1.5 text-[11px] font-medium text-rose-500 hover:underline cursor-pointer"
+                    >
+                      Remove file
+                    </button>
+                  )}
+                </div>
               </>
             ) : ["website", "code", "deployment", "marketing"].includes(uploadCategory) ? (
               <div>
@@ -1718,7 +2015,7 @@ export function ProjectWorkspaceClient({
                     {uploadingFile
                       ? "Uploading..."
                       : uploadFileUrl
-                      ? `Ready: ${uploadTitle}`
+                      ? `Ready: ${uploadFileName || uploadTitle}`
                       : "Drag & drop or click to select file (max 20 MB)"}
                   </p>
                   <input
@@ -1736,15 +2033,17 @@ export function ProjectWorkspaceClient({
               </div>
             )}
 
-            <div>
-              <label className="mb-1 block font-medium">Comments / Description</label>
-              <Textarea
-                rows={2}
-                value={uploadComments}
-                onChange={(e) => setUploadComments(e.target.value)}
-                placeholder="Context, creative notes, or instructions..."
-              />
-            </div>
+            {uploadCategory !== "prompt" && (
+              <div>
+                <label className="mb-1 block font-medium">Comments / Description</label>
+                <Textarea
+                  rows={2}
+                  value={uploadComments}
+                  onChange={(e) => setUploadComments(e.target.value)}
+                  placeholder="Context, creative notes, or instructions..."
+                />
+              </div>
+            )}
 
             <div className="flex justify-end gap-2 pt-2">
               <Button
@@ -1764,13 +2063,16 @@ export function ProjectWorkspaceClient({
 
       {/* ── FULL MEDIA / PROMPT PREVIEW OVERLAY ── */}
       <AnimatePresence>
-        {(previewAsset || previewPrompt) && (
+        {(previewAsset || (previewPromptGroup && selectedPromptVersion)) && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-            onClick={() => setOverlayParam({ asset: null, prompt: null })}
+            onClick={() => {
+              setCreatingPromptVersion(false);
+              setOverlayParam({ asset: null, prompt: null });
+            }}
           >
             {previewAsset && (
               <motion.div
@@ -1851,66 +2153,300 @@ export function ProjectWorkspaceClient({
               </motion.div>
             )}
 
-            {previewPrompt && (
+            {previewPromptGroup && selectedPromptVersion && (
               <motion.div
-                layoutId={`media-prompt-${previewPrompt.id}`}
+                layoutId={`media-prompt-${previewPromptGroup.key}`}
                 transition={LIVING_SPRING}
                 onClick={(e) => e.stopPropagation()}
-                className="w-full max-w-2xl rounded-3xl border border-border bg-surface p-6 shadow-2xl space-y-4 text-xs"
+                className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-border bg-surface p-6 shadow-2xl space-y-5 text-xs"
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <Badge variant="indigo">{previewPrompt.aiTool}</Badge>
-                      <Badge variant="neutral">v{previewPrompt.version}</Badge>
-                      {previewPrompt.model && <Badge variant="neutral">{previewPrompt.model}</Badge>}
+                {/* Header */}
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="indigo">Version {selectedPromptVersion.version}</Badge>
+                      <Badge variant="neutral">
+                        {previewPromptGroup.versions.length}{" "}
+                        {previewPromptGroup.versions.length === 1 ? "Version" : "Versions"}
+                      </Badge>
                     </div>
-                    <h3 className="mt-1.5 font-heading text-lg font-bold text-foreground">
-                      {previewPrompt.title}
+                    <h3 className="font-heading text-lg font-bold text-foreground">
+                      {previewPromptGroup.title}
                     </h3>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setOverlayParam({ prompt: null })}
-                    className="rounded-full p-1.5 text-muted-foreground hover:bg-muted"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {canEditProduction && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={creatingPromptVersion ? "outline" : "default"}
+                        onClick={() => {
+                          if (creatingPromptVersion) {
+                            setCreatingPromptVersion(false);
+                          } else {
+                            openNewVersionForm(selectedPromptVersion);
+                          }
+                        }}
+                      >
+                        {creatingPromptVersion ? (
+                          "Back to Versions"
+                        ) : (
+                          <>
+                            <Plus className="mr-1.5 h-3.5 w-3.5" />
+                            New Version (Version {previewPromptGroup.latest.version + 1})
+                          </>
+                        )}
+                      </Button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreatingPromptVersion(false);
+                        setOverlayParam({ prompt: null });
+                      }}
+                      className="rounded-full p-1.5 text-muted-foreground hover:bg-muted cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
 
-                <pre className="max-h-72 overflow-y-auto whitespace-pre-wrap rounded-2xl border border-border bg-muted/40 p-4 font-mono text-xs text-foreground">
-                  {previewPrompt.promptText}
-                </pre>
-
-                {previewPrompt.outputSummary && (
-                  <p className="text-muted-foreground">{previewPrompt.outputSummary}</p>
-                )}
-
-                {previewPrompt.outputUrl && (
-                  <div>
-                    {isVideoUrl(previewPrompt.outputUrl) ? (
-                      <video
-                        src={previewPrompt.outputUrl}
-                        controls
-                        className="max-h-60 w-full rounded-2xl border border-border bg-black"
-                      />
-                    ) : isImageUrl(previewPrompt.outputUrl) ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={previewPrompt.outputUrl}
-                        alt={previewPrompt.title}
-                        className="max-h-60 rounded-2xl border border-border object-contain"
-                      />
-                    ) : (
-                      <a
-                        href={previewPrompt.outputUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-[#592CE5] hover:underline"
+                {/* Version Switcher Pills */}
+                <div className="flex flex-wrap items-center gap-1.5 border-b border-border/70 pb-3">
+                  {previewPromptGroup.versions.map((ver) => {
+                    const isVerActive = !creatingPromptVersion && ver.id === selectedPromptVersion.id;
+                    return (
+                      <button
+                        key={ver.id}
+                        type="button"
+                        onClick={() => {
+                          setCreatingPromptVersion(false);
+                          setOverlayParam({ prompt: ver.id });
+                        }}
+                        className={cn(
+                          "rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer",
+                          isVerActive
+                            ? "border-[#3E346F] bg-[#3E346F] text-white"
+                            : "border-border bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground"
+                        )}
                       >
-                        <ExternalLink className="h-3.5 w-3.5" /> View Output
-                      </a>
-                    )}
+                        Version {ver.version}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {creatingPromptVersion ? (
+                  /* Create Next Version Form (Strictly 5 fields: Title, Tool, Model, Prompt, File) */
+                  <form onSubmit={handleSavePromptVersion} className="space-y-4">
+                    <div className="rounded-2xl border border-[#592CE5]/30 bg-[#592CE5]/5 p-3 dark:bg-[#3E346F]/20">
+                      <p className="font-semibold text-foreground">
+                        Creating Version {previewPromptGroup.latest.version + 1}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Previous versions stay preserved. Update tool, model, prompt, or file below.
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block font-medium">Title</label>
+                      <Input value={previewPromptGroup.title} disabled />
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block font-medium">Tool</label>
+                        <Select value={newVerTool} onChange={(e) => setNewVerTool(e.target.value)}>
+                          {TOOL_OPTIONS.map((t) => (
+                            <option key={t} value={t}>
+                              {t}
+                            </option>
+                          ))}
+                        </Select>
+                      </div>
+                      <div>
+                        <label className="mb-1 block font-medium">Model</label>
+                        <Input
+                          value={newVerModel}
+                          onChange={(e) => setNewVerModel(e.target.value)}
+                          placeholder="e.g. Veo 3 · 16:9, GPT-4o"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block font-medium">Prompt *</label>
+                      <Textarea
+                        required
+                        rows={4}
+                        value={newVerPrompt}
+                        onChange={(e) => setNewVerPrompt(e.target.value)}
+                        placeholder="Enter updated prompt..."
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block font-medium">File</label>
+                      <label
+                        onDragOver={(e) => e.preventDefault()}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          void handleFileSelect(e.dataTransfer.files, "prompt_version");
+                        }}
+                        className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-muted/20 p-4 text-center hover:border-[#592CE5]/50"
+                      >
+                        <Upload className="mb-1 h-4 w-4 text-muted-foreground" />
+                        <span className="font-medium text-foreground">
+                          {uploadingVerFile
+                            ? "Uploading..."
+                            : newVerFileUrl
+                            ? `Attached: ${newVerFileName || "File ready"}`
+                            : "Drag & drop or click to attach file"}
+                        </span>
+                        <input
+                          type="file"
+                          className="hidden"
+                          disabled={uploadingVerFile}
+                          onChange={(e) => void handleFileSelect(e.target.files, "prompt_version")}
+                        />
+                      </label>
+                      {newVerFileUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNewVerFileUrl("");
+                            setNewVerFileName("");
+                          }}
+                          className="mt-1.5 text-[11px] font-medium text-rose-500 hover:underline cursor-pointer"
+                        >
+                          Remove file
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex justify-end gap-2 pt-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setCreatingPromptVersion(false)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button type="submit" disabled={busy || uploadingVerFile}>
+                        {busy
+                          ? "Saving..."
+                          : `Save Version ${previewPromptGroup.latest.version + 1}`}
+                      </Button>
+                    </div>
+                  </form>
+                ) : (
+                  /* Structured 5-Option Readout for Selected Version */
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <div className="rounded-2xl border border-border bg-muted/30 p-3">
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          Title
+                        </p>
+                        <p className="mt-1 font-semibold text-foreground">
+                          {selectedPromptVersion.title}
+                        </p>
+                      </div>
+                      <div className="rounded-2xl border border-border bg-muted/30 p-3">
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          Tool
+                        </p>
+                        <p className="mt-1 font-semibold text-[#592CE5] dark:text-[#EADFFF]">
+                          {selectedPromptVersion.aiTool}
+                        </p>
+                      </div>
+                      <div className="rounded-2xl border border-border bg-muted/30 p-3">
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          Model
+                        </p>
+                        <p className="mt-1 font-semibold text-foreground">
+                          {selectedPromptVersion.model || "Not specified"}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          Prompt
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(selectedPromptVersion.promptText);
+                            toast({ title: "Prompt copied", variant: "success" });
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+                        >
+                          <Copy className="h-3 w-3" />
+                          Copy
+                        </button>
+                      </div>
+                      <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-2xl border border-border bg-muted/40 p-4 font-mono text-xs text-foreground">
+                        {selectedPromptVersion.promptText}
+                      </pre>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        File
+                      </p>
+                      {selectedPromptVersion.outputUrl ? (
+                        <div className="space-y-3 rounded-2xl border border-border bg-muted/25 p-3.5">
+                          {isVideoUrl(selectedPromptVersion.outputUrl) ? (
+                            <video
+                              src={selectedPromptVersion.outputUrl}
+                              controls
+                              className="max-h-64 w-full rounded-xl border border-border bg-black"
+                            />
+                          ) : isImageUrl(selectedPromptVersion.outputUrl) ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={selectedPromptVersion.outputUrl}
+                              alt={selectedPromptVersion.title}
+                              className="max-h-64 w-full rounded-xl border border-border object-contain bg-black/5"
+                            />
+                          ) : (
+                            <div className="flex items-center gap-2 text-foreground">
+                              <FileText className="h-4 w-4 text-muted-foreground" />
+                              <span className="truncate font-medium">
+                                {typeof selectedPromptVersion.settings?.fileName === "string"
+                                  ? selectedPromptVersion.settings.fileName
+                                  : "Attached file"}
+                              </span>
+                            </div>
+                          )}
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                            <span>
+                              Saved{" "}
+                              {selectedPromptVersion.createdBy
+                                ? `by ${
+                                    profileMap.get(selectedPromptVersion.createdBy)?.fullName ??
+                                    "Member"
+                                  } · `
+                                : ""}
+                              {formatDateTime(selectedPromptVersion.createdAt)}
+                            </span>
+                            <a
+                              href={selectedPromptVersion.outputUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-full bg-[#3E346F] px-3 py-1 font-medium text-white hover:opacity-90"
+                            >
+                              <Download className="h-3 w-3" /> Open / Download
+                            </a>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="rounded-2xl border border-dashed border-border p-4 text-center text-muted-foreground">
+                          No file attached to Version {selectedPromptVersion.version}.
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </motion.div>

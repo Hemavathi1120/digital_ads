@@ -50,20 +50,24 @@ export function LoginForm({ previewMode, schemaMissing = false }: LoginFormProps
       initial={{ opacity: 0, y: 14, scale: 0.985 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
-      className="w-full max-w-[400px] space-y-5"
+      className="w-full max-w-[420px] space-y-5"
     >
-      <div className="relative overflow-hidden rounded-3xl border border-white/60 bg-surface/85 p-7 shadow-2xl shadow-[#3E346F]/15 ring-1 ring-inset ring-white/50 backdrop-blur-2xl dark:border-white/10 dark:bg-[#191427]/85 dark:ring-white/8 dark:shadow-black/60">
-        <div className="relative mb-6 h-28 overflow-hidden rounded-2xl border border-border/70">
+      <div className="relative overflow-hidden rounded-[28px] border border-white/70 bg-surface/88 p-7 shadow-[0_24px_60px_-15px_rgba(62,52,111,0.22)] ring-1 ring-inset ring-white/60 backdrop-blur-2xl dark:border-white/10 dark:bg-[#171324]/88 dark:ring-white/10 dark:shadow-black/65">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-white/90 to-transparent dark:via-white/25"
+        />
+        <div className="relative mb-6 h-32 overflow-hidden rounded-2xl border border-border/70 shadow-sm">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/images/login-ambient.jpg"
             alt="DATAI2I Studio"
             className="h-full w-full object-cover"
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#110E1B]/80 via-[#15121F]/25 to-transparent" />
-          <span className="absolute bottom-2.5 left-3 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#15121F]/70 px-2.5 py-0.5 text-[10px] font-medium tracking-wide text-white/90 backdrop-blur-md">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#D5FA73]" />
-            Studio Portal Access
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0F0C18]/85 via-[#15121F]/30 to-transparent" />
+          <span className="absolute bottom-3 left-3 inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-[#15121F]/75 px-3 py-1 text-[10px] font-semibold tracking-wide text-white/95 backdrop-blur-md">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#D5FA73] shadow-[0_0_8px_#D5FA73]" />
+            DATAI2I · Studio Portal Access
           </span>
         </div>
         <motion.div
@@ -88,8 +92,8 @@ export function LoginForm({ previewMode, schemaMissing = false }: LoginFormProps
             <label htmlFor="login-email" className="text-xs font-medium text-foreground">
               Work Email
             </label>
-            <div className="relative">
-              <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+            <div className="group relative">
+              <Mail className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-muted-foreground transition-colors group-focus-within:text-[#592CE5] dark:group-focus-within:text-[#EADFFF]" />
               <Input
                 id="login-email"
                 type="email"
@@ -98,7 +102,7 @@ export function LoginForm({ previewMode, schemaMissing = false }: LoginFormProps
                 placeholder="name@company.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="h-10 pl-9"
+                className="h-10 pl-10"
               />
             </div>
           </div>
@@ -107,8 +111,8 @@ export function LoginForm({ previewMode, schemaMissing = false }: LoginFormProps
             <label htmlFor="login-password" className="text-xs font-medium text-foreground">
               Password
             </label>
-            <div className="relative">
-              <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+            <div className="group relative">
+              <Lock className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-muted-foreground transition-colors group-focus-within:text-[#592CE5] dark:group-focus-within:text-[#EADFFF]" />
               <Input
                 id="login-password"
                 type={showPassword ? "text" : "password"}
@@ -117,12 +121,12 @@ export function LoginForm({ previewMode, schemaMissing = false }: LoginFormProps
                 placeholder="Enter your password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="h-10 pl-9 pr-9"
+                className="h-10 pl-10 pr-10"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
-                className="absolute right-2.5 top-2.5 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                className="absolute right-2.5 top-2.5 rounded p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
                 aria-label={showPassword ? "Hide password" : "Show password"}
               >
                 {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}

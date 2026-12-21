@@ -404,6 +404,7 @@ export interface EnrichedClient extends Client {
 export interface EnrichedProject extends Project {
   client: EnrichedClient | null;
   owner: Profile | null;
+  ownerNameFallback?: string | null;
   responsibleArtDirector: Profile | null;
   collaborators: Profile[];
   services: ServiceItem[];

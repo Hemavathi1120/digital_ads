@@ -14,21 +14,56 @@ import { EnrichedProject, PROJECT_STATUS_META } from "@/types/domain";
 
 interface ProjectTileCardProps {
   project: EnrichedProject;
+  currentUserId?: string;
   layoutPrefix?: string;
+  projectHrefQuery?: string;
   onDelete?: (project: EnrichedProject) => void;
 }
 
-export function ProjectTileCard({ project, layoutPrefix = "tile", onDelete }: ProjectTileCardProps) {
+export function ProjectTileCard({
+  project,
+  currentUserId,
+  layoutPrefix = "tile",
+  projectHrefQuery = "",
+  onDelete,
+}: ProjectTileCardProps) {
   const router = useRouter();
   const brandName = project.client?.businessName || project.title;
   const isDraft = project.publicationStatus === "draft";
   const isCompleted = project.status === "completed" || project.status === "internally_approved";
   const isRevision = project.status === "revision_required";
-  const isAvailable = !isDraft && !project.ownerId && project.status === "available";
+  const isAvailable =
+    !isDraft &&
+    !project.ownerId &&
+    !project.ownerNameFallback &&
+    project.status === "available";
 
-  const isClaimed = Boolean(project.ownerId);
-  const ownerName = project.owner?.fullName || (isClaimed ? "Team Member" : "");
-  const claimedLabel = isClaimed ? `Claimed by ${ownerName}` : "Unassigned";
+  const hasClaimRecord = Boolean(project.ownerId || project.ownerNameFallback);
+  const completedFallbackWorker =
+    !hasClaimRecord && isCompleted
+      ? project.collaborators[0] ?? project.responsibleArtDirector ?? null
+      : null;
+  const activeWorker = project.owner ?? completedFallbackWorker;
+  const activeWorkerId = project.ownerId ?? completedFallbackWorker?.id ?? null;
+  const ownerName = activeWorker?.fullName || project.ownerNameFallback || "";
+  const hasNamedWorker = Boolean(ownerName);
+  const hasWorkerBadge = Boolean(hasClaimRecord || completedFallbackWorker);
+  const isWorkedByMe = Boolean(activeWorkerId && currentUserId && activeWorkerId === currentUserId);
+  const claimedLabel = hasClaimRecord
+    ? isWorkedByMe
+      ? "Claimed by you"
+      : hasNamedWorker
+      ? `Claimed by ${ownerName}`
+      : "Claimed"
+    : completedFallbackWorker
+    ? isWorkedByMe
+      ? "Claimed by you"
+      : `Claimed by ${completedFallbackWorker.fullName}`
+    : !isDraft && project.status !== "available"
+    ? isCompleted
+      ? "Completed"
+      : "Claimed"
+    : "Unassigned";
   const preferredDeptKeys = project.departments.map((d) => d.departmentKey);
   const statusLabel = isDraft
     ? "Draft"
@@ -61,7 +96,14 @@ export function ProjectTileCard({ project, layoutPrefix = "tile", onDelete }: Pr
     <motion.div variants={TILE_STAGGER_ITEM}>
       <VerticalTile
         layoutId={`${layoutPrefix}-project-tile-${project.id}`}
-        onClick={() => router.push(`/projects/${project.id}`)}
+        onClick={() => {
+          try {
+            window.sessionStorage.setItem("datai2i:projectReturnProjectId", project.id);
+          } catch {
+            // Ignore storage restriction
+          }
+          router.push(`/projects/${project.id}${projectHrefQuery}`);
+        }}
         accent={accent}
         backgroundImage={bgImage}
         ariaLabel={`Open ${brandName} project`}
@@ -75,22 +117,22 @@ export function ProjectTileCard({ project, layoutPrefix = "tile", onDelete }: Pr
         }
         topRight={<Badge variant={badgeTone}>{statusLabel}</Badge>}
         visual={
-          <div className="flex flex-col items-center justify-center gap-2">
-            <div className="relative flex items-center justify-center rounded-full bg-surface/75 p-1.5 shadow-sm backdrop-blur-md dark:bg-[#15121F]/70">
+          <div className="flex flex-col items-center justify-center gap-2.5">
+            <div className="relative flex items-center justify-center rounded-full border border-border/50 bg-surface/80 p-1.5 shadow-sm ring-1 ring-inset ring-white/40 backdrop-blur-md dark:border-white/10 dark:bg-[#15121F]/78 dark:ring-white/5">
               <svg className="h-20 w-20 -rotate-90" viewBox="0 0 80 80" aria-hidden>
                 <circle
                   cx="40"
                   cy="40"
                   r="34"
-                  strokeWidth="4"
+                  strokeWidth="4.5"
                   fill="none"
-                  className="stroke-border/80"
+                  className="stroke-border/75"
                 />
                 <motion.circle
                   cx="40"
                   cy="40"
                   r="34"
-                  strokeWidth="4"
+                  strokeWidth="4.5"
                   fill="none"
                   strokeLinecap="round"
                   strokeDasharray={circumference}
@@ -99,16 +141,16 @@ export function ProjectTileCard({ project, layoutPrefix = "tile", onDelete }: Pr
                   transition={{ duration: 0.45, ease: "easeOut" }}
                   className={cn(
                     isCompleted
-                      ? "stroke-[#95C91A] dark:stroke-[#D5FA73]"
+                      ? "stroke-[#95C91A] drop-shadow-[0_0_6px_rgba(213,250,115,0.45)] dark:stroke-[#D5FA73]"
                       : isRevision
                       ? "stroke-amber-500"
-                      : "stroke-[#592CE5]"
+                      : "stroke-[#592CE5] drop-shadow-[0_0_6px_rgba(89,44,229,0.3)]"
                   )}
                 />
               </svg>
               <div
                 className={cn(
-                  "absolute flex h-10 w-10 items-center justify-center rounded-xl border shadow-xs",
+                  "absolute flex h-10 w-10 items-center justify-center rounded-xl border shadow-xs transition-transform duration-300 group-hover:scale-105",
                   isCompleted
                     ? "border-[#D5FA73]/60 bg-[#D5FA73]/25 text-[#15121F] dark:text-[#D5FA73]"
                     : isRevision
@@ -130,21 +172,23 @@ export function ProjectTileCard({ project, layoutPrefix = "tile", onDelete }: Pr
               </div>
             </div>
 
-            {isClaimed ? (
+            {hasWorkerBadge ? (
               <div
                 title={claimedLabel}
                 className={cn(
                   "flex max-w-[220px] items-center gap-2 rounded-full border px-2.5 py-1 shadow-xs backdrop-blur-md",
                   isCompleted
-                    ? "border-[#D5FA73]/50 bg-[#D5FA73]/20 text-foreground dark:bg-[#15121F]/80 dark:text-[#D5FA73]"
+                    ? "border-[#95C91A]/60 bg-[#D5FA73]/30 text-foreground dark:border-[#D5FA73]/50 dark:bg-[#15121F]/90 dark:text-[#D5FA73]"
                     : isRevision
                     ? "border-amber-400/45 bg-surface/85 text-foreground dark:bg-[#15121F]/80"
+                    : isWorkedByMe
+                    ? "border-[#95C91A]/55 bg-[#D5FA73]/25 text-foreground dark:border-[#D5FA73]/45 dark:bg-[#D5FA73]/15 dark:text-[#D5FA73]"
                     : "border-[#592CE5]/35 bg-surface/85 text-foreground dark:bg-[#15121F]/80"
                 )}
               >
                 <Avatar
-                  name={ownerName}
-                  src={project.owner?.avatarUrl}
+                  name={ownerName || claimedLabel}
+                  src={activeWorker?.avatarUrl}
                   size="sm"
                   className="h-5 w-5 text-[9px]"
                 />
@@ -154,7 +198,7 @@ export function ProjectTileCard({ project, layoutPrefix = "tile", onDelete }: Pr
               </div>
             ) : (
               <span className="rounded-full border border-border/60 bg-surface/70 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground backdrop-blur-md dark:bg-[#15121F]/65">
-                Unassigned
+                {claimedLabel}
               </span>
             )}
 

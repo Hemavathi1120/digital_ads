@@ -136,6 +136,7 @@ export async function supabaseGetWorkspaceSnapshot(user: Profile): Promise<Works
     workCollabsRes,
     notificationsRes,
     activityRes,
+    claimHistoryRes,
   ] = await Promise.all([
     profileReader.from("profiles").select("*").order("created_at", { ascending: true }),
     profileReader.from("user_departments").select("user_id, department_key"),
@@ -148,9 +149,9 @@ export async function supabaseGetWorkspaceSnapshot(user: Profile): Promise<Works
     supabase.from("client_members").select("client_id, user_id"),
     supabase.from("projects").select("*").order("last_activity_at", { ascending: false }),
     supabase.from("project_services").select("project_id, service_id"),
-    supabase.from("project_members").select("project_id, user_id, member_role"),
+    profileReader.from("project_members").select("project_id, user_id, member_role"),
     profileReader.from("project_departments").select("*"),
-    supabase.from("work_items").select("*").order("created_at", { ascending: false }),
+    profileReader.from("work_items").select("*").order("created_at", { ascending: false }),
     supabase.from("work_collaborators").select("work_item_id, user_id"),
     supabase
       .from("notifications")
@@ -159,6 +160,17 @@ export async function supabaseGetWorkspaceSnapshot(user: Profile): Promise<Works
       .order("created_at", { ascending: false })
       .limit(40),
     supabase.from("activity_logs").select("*").order("created_at", { ascending: false }).limit(80),
+    profileReader
+      .from("activity_logs")
+      .select("project_id, actor_id, actor_name, action, details, created_at")
+      .in("action", [
+        "claimed_project",
+        "released_project",
+        "submitted_deliverable",
+        "uploaded_asset",
+        "logged_prompt",
+      ])
+      .order("created_at", { ascending: false }),
   ]);
 
   const udRows = (userDeptsRes.error ? [] : userDeptsRes.data ?? []) as Array<{
@@ -293,6 +305,15 @@ export async function supabaseGetWorkspaceSnapshot(user: Profile): Promise<Works
       };
     });
 
+  const claimHistoryRows = (claimHistoryRes.error ? [] : claimHistoryRes.data ?? []) as Array<{
+    project_id: string | null;
+    actor_id: string | null;
+    actor_name: string | null;
+    action: string;
+    details: string | null;
+    created_at: string;
+  }>;
+
   const projects: EnrichedProject[] = rawProjects
     .filter((p) => {
       if (user.roleKey === "art_director") return true;
@@ -308,7 +329,39 @@ export async function supabaseGetWorkspaceSnapshot(user: Profile): Promise<Works
       const isRepeat = Boolean(p.is_repeat_campaign);
       const adId = (p.responsible_art_director_id as string | null) ?? client?.responsibleArtDirectorId ?? null;
       const adProfile = adId ? profiles.find((u) => u.id === adId) ?? null : null;
-      const ownerId = (p.owner_id as string | null) ?? null;
+      const rawOwnerId = (p.owner_id as string | null) ?? null;
+      const fallbackOwnerId =
+        pmRows.find((x) => x.project_id === pid && x.member_role === "owner")?.user_id ??
+        wiRows.find((w) => String(w.project_id) === pid && Boolean(w.owner_id))?.owner_id ??
+        null;
+      let ownerId = rawOwnerId ?? (fallbackOwnerId ? String(fallbackOwnerId) : null);
+      let owner = ownerId ? profiles.find((u) => u.id === ownerId) ?? null : null;
+      let ownerNameFallback: string | null = null;
+
+      if (!owner && String(p.status) !== "available") {
+        let claimLog: (typeof claimHistoryRows)[number] | null = null;
+        let workLog: (typeof claimHistoryRows)[number] | null = null;
+        for (const row of claimHistoryRows) {
+          if (row.project_id !== pid) continue;
+          if (row.action === "released_project") break;
+          if (row.action === "claimed_project" && !claimLog) {
+            claimLog = row;
+            break;
+          }
+          if (!workLog) {
+            workLog = row;
+          }
+        }
+        const matchedLog = claimLog ?? workLog;
+        if (matchedLog) {
+          if (!ownerId && matchedLog.actor_id) {
+            ownerId = String(matchedLog.actor_id);
+            owner = profiles.find((u) => u.id === ownerId) ?? null;
+          }
+          const actorName = String(matchedLog.actor_name || "").trim();
+          if (actorName) ownerNameFallback = actorName;
+        }
+      }
 
       return {
         id: pid,
@@ -340,7 +393,8 @@ export async function supabaseGetWorkspaceSnapshot(user: Profile): Promise<Works
         createdAt: String(p.created_at),
         updatedAt: String(p.updated_at),
         client,
-        owner: ownerId ? profiles.find((u) => u.id === ownerId) ?? null : null,
+        owner,
+        ownerNameFallback,
         responsibleArtDirector: adProfile,
         collaborators: collaboratorIds
           .map((id) => profiles.find((u) => u.id === id))

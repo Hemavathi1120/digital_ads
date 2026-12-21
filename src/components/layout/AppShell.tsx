@@ -161,7 +161,7 @@ export function AppShell({
       )}
 
       {/* Minimal Top Bar (Zero sidebars, zero drawers) */}
-      <header className="sticky top-0 z-30 border-b border-border/60 bg-surface/72 shadow-[0_4px_24px_-12px_rgba(21,18,31,0.12)] backdrop-blur-2xl dark:bg-[#130F1F]/78 dark:shadow-black/50">
+      <header className="sticky top-0 z-30 border-b border-border/65 bg-surface/78 shadow-[0_6px_28px_-14px_rgba(21,18,31,0.14)] backdrop-blur-2xl dark:bg-[#120E1D]/82 dark:shadow-black/55">
         <div
           className={cn(
             "mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 sm:gap-4 px-4 sm:px-6 lg:px-8",
@@ -179,7 +179,7 @@ export function AppShell({
                   <button
                     type="button"
                     onClick={onBack}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-muted/70 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-muted/65 px-3 py-1.5 text-xs font-medium text-foreground shadow-2xs transition-all hover:border-[#592CE5]/35 hover:bg-muted cursor-pointer"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" />
                     <span>{backLabel}</span>
@@ -187,7 +187,7 @@ export function AppShell({
                 ) : (
                   <Link
                     href={backHref!}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-muted/70 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-muted/65 px-3 py-1.5 text-xs font-medium text-foreground shadow-2xs transition-all hover:border-[#592CE5]/35 hover:bg-muted"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" />
                     <span>{backLabel}</span>
@@ -200,7 +200,7 @@ export function AppShell({
           {user.roleKey === "team_member" && (
             <nav
               aria-label="Team tasks navigation"
-              className="flex items-center gap-1 rounded-full border border-border/70 bg-surface/80 p-1 shadow-2xs backdrop-blur-md lg:justify-self-center dark:bg-[#1E1830]/80"
+              className="flex items-center gap-1 rounded-full border border-border/75 bg-surface/85 p-1 shadow-xs ring-1 ring-inset ring-white/40 backdrop-blur-md lg:justify-self-center dark:bg-[#1B162C]/85 dark:ring-white/8"
             >
               {(
                 [
@@ -217,9 +217,9 @@ export function AppShell({
                       onTeamTabSelect ? onTeamTabSelect(item.key) : router.push(item.href)
                     }
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap sm:px-3.5 sm:py-1.5 sm:text-xs",
+                      "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap sm:px-3.5 sm:py-1.5 sm:text-xs",
                       isActive
-                        ? "bg-[#3E346F] text-white shadow-2xs"
+                        ? "bg-gradient-to-b from-[#4B3E87] to-[#3E346F] text-white shadow-xs ring-1 ring-inset ring-white/15"
                         : "text-muted-foreground hover:bg-muted/80 hover:text-foreground"
                     )}
                   >
@@ -539,7 +539,7 @@ export function AppShell({
         </AnimatePresence>
       </header>
 
-      <main className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 py-6 sm:px-6 lg:px-8">
+      <main className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 py-7 sm:px-6 sm:py-8 lg:px-8">
         {children}
       </main>
     </div>

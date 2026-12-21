@@ -222,18 +222,48 @@ export function RoleAssignmentGallery({
   const pendingInvites = invitations.filter((i) => i.status === "pending");
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground">
-            Role Assignment
-          </h1>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            Select any member tile to manage roles, departments, passwords, and access.
-          </p>
+    <div className="space-y-7">
+      <section className="group relative overflow-hidden rounded-[28px] border border-[#592CE5]/30 bg-surface/92 p-6 shadow-[0_14px_38px_-14px_rgba(62,52,111,0.16)] ring-1 ring-inset ring-white/55 backdrop-blur-2xl sm:p-7 dark:border-[#EADFFF]/15 dark:bg-[#171324]/92 dark:ring-white/8 dark:shadow-black/50">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-10 top-0 z-10 h-px bg-gradient-to-r from-transparent via-white/80 to-transparent dark:via-white/25"
+        />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/images/tile-roles.jpg"
+          alt=""
+          aria-hidden
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-20 dark:opacity-30"
+        />
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 bg-gradient-to-r from-surface via-surface/88 to-surface/65 dark:from-[#120E1D]/95 dark:via-[#151123]/88 dark:to-[#120E1D]/60"
+        />
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#592CE5]/30 bg-[#592CE5]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#3E346F] dark:text-[#EADFFF]">
+              <span>Team Directory</span>
+              <span>·</span>
+              <span>{profiles.length} Members</span>
+            </div>
+            <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+              Role Assignment
+            </h1>
+            <p className="text-xs text-muted-foreground sm:text-sm">
+              Select any member tile to manage roles, departments, passwords, and portal access.
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="lg"
+            onClick={() => setInviteOpen(true)}
+            className="rounded-full px-6 shadow-md shadow-[#3E346F]/20"
+          >
+            <UserPlus className="mr-2 h-4 w-4" />
+            Add Member
+          </Button>
         </div>
-        <Badge variant="indigo">{profiles.length} Members</Badge>
-      </div>
+      </section>
 
       {/* Portrait 3:5 Gallery Grid */}
       <motion.div

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -104,19 +104,40 @@ export function ArtDirectorProjectsClient({
       ? "projects"
       : initialView;
 
+  const pushedUsersRef = useRef(false);
+  const pushedClientRef = useRef(false);
+
   function navigateView(next: "projects" | "users") {
-    const url = next === "projects" ? "/art-director" : `/art-director?view=${next}`;
-    router.push(url, { scroll: false });
+    if (next === activeView) return;
+    if (next === "users") {
+      pushedUsersRef.current = true;
+      router.push("/art-director?view=users", { scroll: false });
+      return;
+    }
+    if (pushedUsersRef.current) {
+      pushedUsersRef.current = false;
+      router.back();
+      return;
+    }
+    router.replace("/art-director", { scroll: false });
   }
 
   const selectedClientId = activeView === "projects" ? searchParams.get("client") : null;
   const selectedClient = clients.find((c) => c.id === selectedClientId) ?? null;
 
   function selectClientTab(clientId: string | null) {
-    const url = clientId
-      ? `/art-director?client=${encodeURIComponent(clientId)}`
-      : "/art-director";
-    router.push(url, { scroll: false });
+    if (clientId === selectedClientId) return;
+    if (clientId) {
+      pushedClientRef.current = true;
+      router.push(`/art-director?client=${encodeURIComponent(clientId)}`, { scroll: false });
+      return;
+    }
+    if (pushedClientRef.current) {
+      pushedClientRef.current = false;
+      router.back();
+      return;
+    }
+    router.replace("/art-director", { scroll: false });
   }
   const [filter, setFilter] = useState<ProjectFilter>("all");
   const [search, setSearch] = useState("");
@@ -163,7 +184,7 @@ export function ArtDirectorProjectsClient({
         return false;
       }
       const brand = (p.client?.businessName || p.title).toLowerCase();
-      const owner = (p.owner?.fullName || "").toLowerCase();
+      const owner = (p.owner?.fullName || p.ownerNameFallback || "").toLowerCase();
       if (q && !brand.includes(q) && !owner.includes(q) && !p.title.toLowerCase().includes(q)) {
         return false;
       }
@@ -208,7 +229,7 @@ export function ArtDirectorProjectsClient({
         clientProjs.some(
           (p) =>
             p.title.toLowerCase().includes(q) ||
-            (p.owner?.fullName || "").toLowerCase().includes(q)
+            (p.owner?.fullName || p.ownerNameFallback || "").toLowerCase().includes(q)
         )
       );
     });
@@ -451,19 +472,23 @@ export function ArtDirectorProjectsClient({
             <motion.section
               whileHover={{ y: -2 }}
               transition={{ duration: 0.22 }}
-              className="group relative overflow-hidden rounded-3xl border border-[#592CE5]/30 bg-surface/90 shadow-xl shadow-[#3E346F]/8 ring-1 ring-inset ring-white/45 backdrop-blur-2xl dark:border-[#EADFFF]/15 dark:bg-[#191427]/90 dark:ring-white/8 dark:shadow-black/45"
+              className="group relative overflow-hidden rounded-[28px] border border-[#592CE5]/30 bg-surface/92 shadow-[0_14px_38px_-14px_rgba(62,52,111,0.16)] ring-1 ring-inset ring-white/55 backdrop-blur-2xl dark:border-[#EADFFF]/15 dark:bg-[#171324]/92 dark:ring-white/8 dark:shadow-black/50"
             >
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-x-10 top-0 z-10 h-px bg-gradient-to-r from-transparent via-white/80 to-transparent dark:via-white/25"
+              />
               {/* Atmospheric studio backdrop */}
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={selectedClient?.logoUrl || "/images/tile-projects.jpg"}
                 alt=""
                 aria-hidden
-                className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-25 transition-transform duration-500 group-hover:scale-[1.02] dark:opacity-35"
+                className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-22 transition-transform duration-500 group-hover:scale-[1.02] dark:opacity-32"
               />
               <div
                 aria-hidden
-                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-surface/95 via-surface/85 to-surface/65 dark:from-[#15121F]/95 dark:via-[#15121F]/85 dark:to-[#15121F]/60"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-surface via-surface/88 to-surface/65 dark:from-[#120E1D]/95 dark:via-[#151123]/88 dark:to-[#120E1D]/60"
               />
 
               <div className="relative z-10 p-6 sm:p-7">
@@ -575,7 +600,7 @@ export function ArtDirectorProjectsClient({
             </motion.section>
 
             {/* Standalone Filter & Search Bar (separate from Hero Header) */}
-            <div className="flex flex-col gap-3 rounded-2xl border border-border/80 bg-surface/85 p-3 shadow-xs backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between dark:bg-[#191427]/85">
+            <div className="flex flex-col gap-3 rounded-2xl border border-border/80 bg-surface/88 p-3 shadow-xs ring-1 ring-inset ring-white/40 backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between dark:bg-[#171324]/88 dark:ring-white/6">
               <div className="flex flex-wrap items-center gap-1.5">
                 {FILTERS.map((f) => (
                   <button
@@ -583,10 +608,10 @@ export function ArtDirectorProjectsClient({
                     type="button"
                     onClick={() => setFilter(f.key)}
                     className={cn(
-                      "rounded-full border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                      "rounded-full border px-3.5 py-1.5 text-xs font-medium transition-all cursor-pointer",
                       filter === f.key
-                        ? "border-[#3E346F] bg-[#3E346F] text-white shadow-2xs"
-                        : "border-border/80 bg-surface/75 text-muted-foreground hover:bg-muted hover:text-foreground"
+                        ? "border-[#3E346F] bg-gradient-to-b from-[#4B3E87] to-[#3E346F] text-white shadow-xs"
+                        : "border-border/75 bg-surface/75 text-muted-foreground hover:border-[#592CE5]/30 hover:bg-muted hover:text-foreground dark:bg-[#1F1A30]/75"
                     )}
                   >
                     {f.label}
@@ -594,8 +619,8 @@ export function ArtDirectorProjectsClient({
                 ))}
               </div>
 
-              <div className="relative w-full sm:w-64">
-                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+              <div className="group relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground transition-colors group-focus-within:text-[#592CE5] dark:group-focus-within:text-[#EADFFF]" />
                 <Input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
@@ -607,7 +632,7 @@ export function ArtDirectorProjectsClient({
 
             {/* Pattern: Clients Grid -> Click Client -> Static Business Details + Client's Projects Grid */}
             {selectedClient && (
-              <div className="rounded-3xl border border-border bg-surface/80 p-5 backdrop-blur-xl">
+              <div className="rounded-[24px] border border-border/85 bg-surface/85 p-5 shadow-sm ring-1 ring-inset ring-white/40 backdrop-blur-xl dark:bg-[#171324]/85 dark:ring-white/6">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3">
                   <div>
                     <h2 className="font-heading text-sm font-bold text-foreground">
@@ -619,26 +644,26 @@ export function ArtDirectorProjectsClient({
                   </div>
                   <Badge variant="neutral">Static Client Profile</Badge>
                 </div>
-                <div className="mt-3 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 lg:grid-cols-5">
-                  <div>
-                    <span className="text-[11px] text-muted-foreground">Contact Person</span>
-                    <p className="font-medium text-foreground truncate">{selectedClient.contactPerson}</p>
+                <div className="mt-3.5 grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2 lg:grid-cols-5">
+                  <div className="rounded-xl border border-border/60 bg-muted/30 px-3 py-2">
+                    <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Contact Person</span>
+                    <p className="mt-0.5 font-semibold text-foreground truncate">{selectedClient.contactPerson}</p>
                   </div>
-                  <div>
-                    <span className="text-[11px] text-muted-foreground">Email</span>
-                    <p className="font-medium text-foreground truncate">{selectedClient.email}</p>
+                  <div className="rounded-xl border border-border/60 bg-muted/30 px-3 py-2">
+                    <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Email</span>
+                    <p className="mt-0.5 font-semibold text-foreground truncate">{selectedClient.email}</p>
                   </div>
-                  <div>
-                    <span className="text-[11px] text-muted-foreground">Phone</span>
-                    <p className="font-medium text-foreground truncate">{selectedClient.phone || "—"}</p>
+                  <div className="rounded-xl border border-border/60 bg-muted/30 px-3 py-2">
+                    <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Phone</span>
+                    <p className="mt-0.5 font-semibold text-foreground truncate">{selectedClient.phone || "—"}</p>
                   </div>
-                  <div>
-                    <span className="text-[11px] text-muted-foreground">Address</span>
-                    <p className="font-medium text-foreground truncate">{selectedClient.address || "—"}</p>
+                  <div className="rounded-xl border border-border/60 bg-muted/30 px-3 py-2">
+                    <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Address</span>
+                    <p className="mt-0.5 font-semibold text-foreground truncate">{selectedClient.address || "—"}</p>
                   </div>
-                  <div>
-                    <span className="text-[11px] text-muted-foreground">Website &amp; Assets</span>
-                    <p className="font-medium text-foreground truncate">
+                  <div className="rounded-xl border border-border/60 bg-muted/30 px-3 py-2">
+                    <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Website &amp; Assets</span>
+                    <p className="mt-0.5 font-semibold text-foreground truncate">
                       {selectedClient.website ? selectedClient.website : `${selectedClient.brandAssets.length} Brand Assets`}
                     </p>
                   </div>
@@ -757,6 +782,7 @@ export function ArtDirectorProjectsClient({
                   <ProjectTileCard
                     key={project.id}
                     project={project}
+                    currentUserId={currentUser.id}
                     onDelete={setProjectToDelete}
                   />
                 ))}

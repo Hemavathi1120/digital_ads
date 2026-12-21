@@ -1388,8 +1388,9 @@ export function previewCreatePrompt(
   const wi = input.workItemId ? db.workItems.find((w) => w.id === input.workItemId) : null;
 
   const existingSameTitle = db.prompts.filter(
-    (p) => p.projectId === projectId && p.title.toLowerCase() === input.title.trim().toLowerCase()
+    (p) => p.projectId === projectId && p.title.trim().toLowerCase() === input.title.trim().toLowerCase()
   );
+  const maxVersion = existingSameTitle.reduce((max, p) => Math.max(max, p.version || 1), 0);
 
   const prompt: PromptRecord = {
     id: crypto.randomUUID(),
@@ -1403,7 +1404,7 @@ export function previewCreatePrompt(
     settings: input.settings,
     outputSummary: input.outputSummary.trim(),
     outputUrl: input.outputUrl || null,
-    version: existingSameTitle.length + 1,
+    version: maxVersion + 1,
     createdBy: user.id,
     createdAt: new Date().toISOString(),
   };
