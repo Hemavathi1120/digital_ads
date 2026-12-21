@@ -184,3 +184,33 @@ export function DeleteClientDialog({
     />
   );
 }
+
+interface DeleteMemberDialogProps {
+  member: {
+    id: string;
+    fullName: string;
+    email: string;
+  } | null;
+  onClose: () => void;
+  onDeleted: () => Promise<void> | void;
+}
+
+export function DeleteMemberDialog({
+  member,
+  onClose,
+  onDeleted,
+}: DeleteMemberDialogProps) {
+  return (
+    <ConfirmDeleteModal
+      open={Boolean(member)}
+      title="Delete Member"
+      targetName={member?.fullName || member?.email || "Member"}
+      descriptionSuffix="This will permanently revoke their portal access and remove their member account. Existing project records and activity history will stay preserved."
+      confirmLabel="Delete Member"
+      successTitle="Member Deleted"
+      endpoint={member ? `/api/users?userId=${encodeURIComponent(member.id)}` : ""}
+      onClose={onClose}
+      onDeleted={onDeleted}
+    />
+  );
+}

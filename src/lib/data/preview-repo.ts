@@ -1952,6 +1952,40 @@ export function previewSmeRevokeInvitation(actor: Profile, invitationId: string)
   emitPreviewChange("invitation_revoked");
 }
 
+export function previewSmeDeleteUser(actor: Profile, userId: string): void {
+  if (actor.roleKey !== "art_director") {
+    throw new Error("Only an Art Director can delete members");
+  }
+  if (userId === actor.id) {
+    throw new Error("You cannot delete your own active Art Director account");
+  }
+  const db = getPreviewDb();
+  const target = db.profiles.find((p) => p.id === userId);
+  if (!target) throw new Error("Member not found");
+
+  db.profiles = db.profiles.filter((p) => p.id !== userId);
+  db.invitations = db.invitations.filter(
+    (i) => i.email.toLowerCase() !== target.email.toLowerCase()
+  );
+  db.notifications = db.notifications.filter((n) => n.userId !== userId);
+  for (const p of db.projects) {
+    if (p.ownerId === userId) p.ownerId = null;
+    p.collaboratorIds = p.collaboratorIds.filter((id) => id !== userId);
+  }
+  for (const w of db.workItems) {
+    if (w.ownerId === userId) w.ownerId = null;
+    w.collaboratorIds = w.collaboratorIds.filter((id) => id !== userId);
+  }
+  pushActivity(
+    actor,
+    "deleted_user",
+    `Deleted member ${target.fullName} (${target.email})`,
+    null,
+    null
+  );
+  emitPreviewChange("user_deleted");
+}
+
 export function previewSmeManageService(
   actor: Profile,
   action: "create" | "update",

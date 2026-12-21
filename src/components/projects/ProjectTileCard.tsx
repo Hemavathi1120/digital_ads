@@ -3,13 +3,13 @@
 import React from "react";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { CheckCircle2, Clock, FolderKanban, RotateCcw } from "lucide-react";
+import { CalendarClock, CheckCircle2, Clock, FolderKanban, RotateCcw } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { TileDeleteButton } from "@/components/projects/DeleteProjectDialog";
 import { PreferredTrackBadges } from "@/components/projects/PreferredTrackPicker";
 import { VerticalTile, TILE_STAGGER_ITEM } from "@/components/tiles/VerticalTile";
-import { cn } from "@/lib/utils";
+import { cn, getDeadlineMeta } from "@/lib/utils";
 import { EnrichedProject, PROJECT_STATUS_META } from "@/types/domain";
 
 interface ProjectTileCardProps {
@@ -32,6 +32,7 @@ export function ProjectTileCard({
   const isDraft = project.publicationStatus === "draft";
   const isCompleted = project.status === "completed" || project.status === "internally_approved";
   const isRevision = project.status === "revision_required";
+  const deadlineMeta = getDeadlineMeta(project.deadline ?? project.client?.deadline, isCompleted);
   const isAvailable =
     !isDraft &&
     !project.ownerId &&
@@ -202,20 +203,44 @@ export function ProjectTileCard({
               </span>
             )}
 
+            {deadlineMeta && (
+              <div
+                title={deadlineMeta.label}
+                className={cn(
+                  "inline-flex max-w-[225px] items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold shadow-2xs backdrop-blur-md",
+                  deadlineMeta.tone === "danger"
+                    ? "border-rose-500/60 bg-rose-500/18 text-rose-700 dark:border-rose-400/55 dark:bg-rose-950/80 dark:text-rose-200"
+                    : deadlineMeta.tone === "amber"
+                    ? "border-amber-500/60 bg-amber-500/18 text-amber-800 dark:border-amber-400/55 dark:bg-amber-950/80 dark:text-amber-200"
+                    : deadlineMeta.tone === "lime"
+                    ? "border-[#95C91A]/50 bg-[#D5FA73]/25 text-[#15121F] dark:border-[#D5FA73]/40 dark:bg-[#15121F]/80 dark:text-[#D5FA73]"
+                    : "border-[#592CE5]/45 bg-[#EADFFF]/85 text-[#3E346F] dark:border-[#EADFFF]/30 dark:bg-[#3E346F]/70 dark:text-[#EADFFF]"
+                )}
+              >
+                {deadlineMeta.isUrgent && (
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 shrink-0 rounded-full animate-pulse",
+                      deadlineMeta.tone === "danger" ? "bg-rose-500" : "bg-amber-500"
+                    )}
+                  />
+                )}
+                <CalendarClock className="h-3 w-3 shrink-0" />
+                <span className="truncate">{deadlineMeta.shortLabel}</span>
+              </div>
+            )}
+
             <PreferredTrackBadges departmentKeys={preferredDeptKeys} />
           </div>
         }
         footer={
-          <div className="space-y-1.5">
+          <div className="flex items-end justify-between gap-2">
             <h3 className="font-heading text-base font-semibold tracking-tight text-foreground line-clamp-2">
               {brandName}
             </h3>
-            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span className="truncate font-medium text-foreground/85">{claimedLabel}</span>
-              <span className="font-semibold tabular-nums text-foreground/80">
-                {progressClamped}%
-              </span>
-            </div>
+            <span className="shrink-0 text-xs font-semibold tabular-nums text-foreground/80">
+              {progressClamped}%
+            </span>
           </div>
         }
       />

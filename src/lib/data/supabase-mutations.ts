@@ -1769,6 +1769,48 @@ export async function sbSmeUpdateUser(
   return data;
 }
 
+export async function sbSmeDeleteUser(actor: Profile, userId: string) {
+  if (actor.roleKey !== "art_director") {
+    throw new Error("Only an Art Director can delete members");
+  }
+  if (userId === actor.id) {
+    throw new Error("You cannot delete your own active Art Director account");
+  }
+  const admin = createSupabaseAdminClient();
+  if (!admin) {
+    throw new Error("SUPABASE_SERVICE_ROLE_KEY is required to delete users");
+  }
+
+  const { data: target, error: findErr } = await admin
+    .from("profiles")
+    .select("id, full_name, email")
+    .eq("id", userId)
+    .maybeSingle();
+  if (findErr) throw new Error(findErr.message);
+  if (!target) throw new Error("Member not found");
+
+  const { error: authDelErr } = await admin.auth.admin.deleteUser(userId);
+  if (authDelErr && !/not\s*found/i.test(authDelErr.message)) {
+    throw new Error(authDelErr.message);
+  }
+
+  await admin.from("profiles").delete().eq("id", userId);
+  if (target.email) {
+    await admin
+      .from("approved_users_invitations")
+      .delete()
+      .ilike("email", String(target.email));
+  }
+
+  await logSupabaseActivity(
+    actor,
+    "deleted_user",
+    `Deleted member ${target.full_name} (${target.email})`,
+    null,
+    null
+  );
+}
+
 export async function sbSmeManageService(
   actor: Profile,
   action: "create" | "update",

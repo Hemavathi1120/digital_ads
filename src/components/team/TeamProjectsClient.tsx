@@ -3,12 +3,13 @@
 import React, { useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
-import { FolderKanban, Search } from "lucide-react";
+import { CalendarClock, FolderKanban, Search } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProjectTileCard } from "@/components/projects/ProjectTileCard";
 import { TILE_STAGGER_CONTAINER } from "@/components/tiles/VerticalTile";
 import { Input } from "@/components/ui/input";
 import { useWorkspaceSnapshot } from "@/lib/hooks/useWorkspaceSnapshot";
+import { cn, getDeadlineMeta } from "@/lib/utils";
 import { WorkspaceSnapshot } from "@/types/domain";
 
 type TeamTabMode = "all" | "my";
@@ -42,6 +43,7 @@ export function TeamProjectsClient({
   }
 
   const [search, setSearch] = useState("");
+  const [sortByDeadline, setSortByDeadline] = useState(true);
 
   const myProjects = useMemo(
     () =>
@@ -56,16 +58,33 @@ export function TeamProjectsClient({
   const displayedProjects = useMemo(() => {
     const source = activeTab === "my" ? myProjects : projects;
     const q = search.trim().toLowerCase();
-    if (!q) return source;
-    return source.filter((p) => {
-      const brand = (p.client?.businessName || p.title).toLowerCase();
-      const owner = (p.owner?.fullName || p.ownerNameFallback || "").toLowerCase();
-      const matchesMe =
-        p.ownerId === currentUser.id &&
-        (q === "you" || q === "me" || q === "claimed by you" || q === "claimed by me");
-      return brand.includes(q) || owner.includes(q) || p.title.toLowerCase().includes(q) || matchesMe;
+    const filtered = !q
+      ? source
+      : source.filter((p) => {
+          const brand = (p.client?.businessName || p.title).toLowerCase();
+          const owner = (p.owner?.fullName || p.ownerNameFallback || "").toLowerCase();
+          const matchesMe =
+            p.ownerId === currentUser.id &&
+            (q === "you" || q === "me" || q === "claimed by you" || q === "claimed by me");
+          return (
+            brand.includes(q) ||
+            owner.includes(q) ||
+            p.title.toLowerCase().includes(q) ||
+            matchesMe
+          );
+        });
+    if (!sortByDeadline) return filtered;
+    return [...filtered].sort((a, b) => {
+      const aDone = a.status === "completed" || a.status === "internally_approved";
+      const bDone = b.status === "completed" || b.status === "internally_approved";
+      const aMeta = getDeadlineMeta(a.deadline ?? a.client?.deadline, aDone);
+      const bMeta = getDeadlineMeta(b.deadline ?? b.client?.deadline, bDone);
+      const aRank = aMeta ? aMeta.urgencyRank : aDone ? 200_000 : 50_000;
+      const bRank = bMeta ? bMeta.urgencyRank : bDone ? 200_000 : 50_000;
+      if (aRank !== bRank) return aRank - bRank;
+      return b.lastActivityAt.localeCompare(a.lastActivityAt);
     });
-  }, [activeTab, currentUser.id, myProjects, projects, search]);
+  }, [activeTab, currentUser.id, myProjects, projects, search, sortByDeadline]);
 
   const isMyTab = activeTab === "my";
 
@@ -127,14 +146,30 @@ export function TeamProjectsClient({
                 </div>
               </div>
 
-              <div className="group relative w-full lg:w-72">
-                <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-muted-foreground transition-colors group-focus-within:text-[#592CE5] dark:group-focus-within:text-[#EADFFF]" />
-                <Input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search brand or owner..."
-                  className="h-10 rounded-full border-border/80 bg-surface/90 pl-10 shadow-sm backdrop-blur-md"
-                />
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                <button
+                  type="button"
+                  onClick={() => setSortByDeadline((v) => !v)}
+                  className={cn(
+                    "inline-flex h-10 items-center justify-center gap-1.5 rounded-full border px-3.5 text-xs font-medium whitespace-nowrap transition-all cursor-pointer backdrop-blur-md",
+                    sortByDeadline
+                      ? "border-[#592CE5]/45 bg-[#EADFFF]/85 text-[#3E346F] shadow-xs dark:border-[#EADFFF]/30 dark:bg-[#3E346F]/65 dark:text-[#EADFFF]"
+                      : "border-border/80 bg-surface/90 text-muted-foreground hover:text-foreground"
+                  )}
+                  title="Prioritize projects by soonest deadline"
+                >
+                  <CalendarClock className="h-3.5 w-3.5" />
+                  <span>{sortByDeadline ? "Deadline Priority" : "Recent First"}</span>
+                </button>
+                <div className="group relative w-full lg:w-72">
+                  <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-muted-foreground transition-colors group-focus-within:text-[#592CE5] dark:group-focus-within:text-[#EADFFF]" />
+                  <Input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search brand or owner..."
+                    className="h-10 rounded-full border-border/80 bg-surface/90 pl-10 shadow-sm backdrop-blur-md"
+                  />
+                </div>
               </div>
             </div>
           </div>

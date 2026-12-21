@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Briefcase,
+  CalendarClock,
   CheckCircle2,
   Copy,
   Download,
@@ -56,7 +57,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useAppContext } from "@/components/providers/AppProviders";
-import { cn, formatDateTime, formatRelativeTime } from "@/lib/utils";
+import { cn, formatDateTime, formatRelativeTime, getDeadlineMeta, toDateInputValue } from "@/lib/utils";
 import {
   AssetCategory,
   AssetItem,
@@ -227,6 +228,7 @@ export function ProjectWorkspaceClient({
 
   // ── Block 2: Brand Details & Product Requirements ───────────────────
   const [editingBrand, setEditingBrand] = useState(false);
+  const [uploadingBrandLogo, setUploadingBrandLogo] = useState(false);
   const [brandPreviewFile, setBrandPreviewFile] = useState<ClientFileRef | null>(null);
   const [brandForm, setBrandForm] = useState({
     businessName: client?.businessName ?? "",
@@ -235,13 +237,40 @@ export function ProjectWorkspaceClient({
     email: client?.email ?? "",
     address: client?.address ?? "",
     website: client?.website ?? "",
+    logoUrl: client?.logoUrl ?? (null as string | null),
     requirements: client?.requirements ?? project.requirements ?? "",
     additionalInstructions:
       client?.additionalInstructions ?? project.additionalInstructions ?? "",
+    deadline: toDateInputValue(project.deadline ?? client?.deadline),
   });
   const [brandPreferredDepts, setBrandPreferredDepts] = useState<DepartmentKey[]>(
     () => project.departments.map((d) => d.departmentKey)
   );
+
+  async function handleBrandLogoSelect(files: FileList | null) {
+    const file = files?.[0];
+    if (!file) return;
+    setUploadingBrandLogo(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("bucket", "brand-assets");
+      const res = await fetch("/api/upload", { method: "POST", body: fd });
+      const data = (await res.json()) as { url?: string; error?: string };
+      if (!res.ok || !data.url) {
+        toast({
+          title: "Upload failed",
+          description: data.error ?? "Unable to upload profile picture",
+          variant: "error",
+        });
+        return;
+      }
+      setBrandForm((prev) => ({ ...prev, logoUrl: data.url ?? null }));
+      toast({ title: "Client profile picture ready", variant: "success" });
+    } finally {
+      setUploadingBrandLogo(false);
+    }
+  }
 
   async function saveBrandDetails(publishNow?: boolean) {
     if (!client) return;
@@ -259,6 +288,7 @@ export function ProjectWorkspaceClient({
             email: brandForm.email,
             address: brandForm.address,
             website: brandForm.website || null,
+            logoUrl: brandForm.logoUrl || null,
           }),
         }),
         fetch(`/api/projects/${project.id}`, {
@@ -267,6 +297,7 @@ export function ProjectWorkspaceClient({
           body: JSON.stringify({
             requirements: brandForm.requirements,
             additionalInstructions: brandForm.additionalInstructions,
+            deadline: brandForm.deadline || null,
             preferredDepartments: brandPreferredDepts,
             ...(publishNow ? { publicationStatus: "published" } : {}),
           }),
@@ -717,6 +748,10 @@ export function ProjectWorkspaceClient({
   const isCompleted = project.status === "completed";
   const isRevision = project.status === "revision_required";
   const isDraft = project.publicationStatus === "draft";
+  const deadlineMeta = getDeadlineMeta(
+    project.deadline ?? client?.deadline,
+    isCompleted || project.status === "internally_approved"
+  );
   const hasClaimRecord = Boolean(project.ownerId || project.ownerNameFallback);
   const completedFallbackWorker =
     !hasClaimRecord && (isCompleted || project.status === "internally_approved")
@@ -852,6 +887,31 @@ export function ProjectWorkspaceClient({
                     className="h-5 w-5 text-[9px]"
                   />
                   <span>{claimedDisplayLabel}</span>
+                </div>
+              )}
+              {deadlineMeta && (
+                <div
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold shadow-2xs backdrop-blur-md",
+                    deadlineMeta.tone === "danger"
+                      ? "border-rose-500/60 bg-rose-500/18 text-rose-700 dark:border-rose-400/55 dark:bg-rose-950/80 dark:text-rose-200"
+                      : deadlineMeta.tone === "amber"
+                      ? "border-amber-500/60 bg-amber-500/18 text-amber-800 dark:border-amber-400/55 dark:bg-amber-950/80 dark:text-amber-200"
+                      : deadlineMeta.tone === "lime"
+                      ? "border-[#95C91A]/50 bg-[#D5FA73]/25 text-[#15121F] dark:border-[#D5FA73]/40 dark:bg-[#15121F]/80 dark:text-[#D5FA73]"
+                      : "border-[#592CE5]/45 bg-[#EADFFF]/85 text-[#3E346F] dark:border-[#EADFFF]/30 dark:bg-[#3E346F]/70 dark:text-[#EADFFF]"
+                  )}
+                >
+                  {deadlineMeta.isUrgent && (
+                    <span
+                      className={cn(
+                        "h-1.5 w-1.5 shrink-0 rounded-full animate-pulse",
+                        deadlineMeta.tone === "danger" ? "bg-rose-500" : "bg-amber-500"
+                      )}
+                    />
+                  )}
+                  <CalendarClock className="h-3.5 w-3.5 shrink-0" />
+                  <span>{deadlineMeta.label}</span>
                 </div>
               )}
               <Badge
@@ -1030,6 +1090,19 @@ export function ProjectWorkspaceClient({
                   variant="outline"
                   onClick={() => {
                     if (!editingBrand) {
+                      setBrandForm({
+                        businessName: client?.businessName ?? "",
+                        contactPerson: client?.contactPerson ?? "",
+                        phone: client?.phone ?? "",
+                        email: client?.email ?? "",
+                        address: client?.address ?? "",
+                        website: client?.website ?? "",
+                        logoUrl: client?.logoUrl ?? null,
+                        requirements: project.requirements ?? client?.requirements ?? "",
+                        additionalInstructions:
+                          project.additionalInstructions ?? client?.additionalInstructions ?? "",
+                        deadline: toDateInputValue(project.deadline ?? client?.deadline),
+                      });
                       setBrandPreferredDepts(project.departments.map((d) => d.departmentKey));
                     }
                     setEditingBrand((v) => !v);
@@ -1049,6 +1122,57 @@ export function ProjectWorkspaceClient({
                     <p className="font-heading text-sm font-semibold text-foreground">
                       Brand Details
                     </p>
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/80 bg-surface/75 p-3">
+                      <div className="flex items-center gap-3">
+                        {brandForm.logoUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={brandForm.logoUrl}
+                            alt={brandForm.businessName || "Client Profile"}
+                            className="h-12 w-12 rounded-2xl border border-border object-cover"
+                          />
+                        ) : (
+                          <Avatar name={brandForm.businessName || project.title} size="md" />
+                        )}
+                        <div>
+                          <p className="font-medium text-foreground">Client Profile Picture</p>
+                          <p className="text-[11px] text-muted-foreground">
+                            Displayed on client &amp; project tiles
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1.5 text-xs font-medium hover:border-[#592CE5]/40 hover:bg-muted">
+                          <Upload className="h-3.5 w-3.5" />
+                          <span>
+                            {uploadingBrandLogo
+                              ? "Uploading..."
+                              : brandForm.logoUrl
+                              ? "Change Photo"
+                              : "Upload Photo"}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            disabled={uploadingBrandLogo}
+                            onChange={(e) => {
+                              void handleBrandLogoSelect(e.target.files);
+                              e.target.value = "";
+                            }}
+                          />
+                        </label>
+                        {brandForm.logoUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setBrandForm((prev) => ({ ...prev, logoUrl: null }))}
+                            className="text-xs font-medium text-rose-500 hover:underline cursor-pointer"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </div>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
                         <label className="mb-1 block font-medium">Brand / Business Name</label>
@@ -1100,6 +1224,14 @@ export function ProjectWorkspaceClient({
                     <p className="font-heading text-sm font-semibold text-foreground">
                       Product Requirements
                     </p>
+                    <div>
+                      <label className="mb-1 block font-medium">Deadline</label>
+                      <Input
+                        type="date"
+                        value={brandForm.deadline}
+                        onChange={(e) => setBrandForm({ ...brandForm, deadline: e.target.value })}
+                      />
+                    </div>
                     <div>
                       <label className="mb-1 block font-medium">Product Requirements</label>
                       <Textarea
@@ -1243,6 +1375,22 @@ export function ProjectWorkspaceClient({
                           {getPreferredTrackLabel(d.departmentKey)}
                         </Badge>
                       ))}
+                      {deadlineMeta && (
+                        <Badge
+                          variant={
+                            deadlineMeta.tone === "danger"
+                              ? "danger"
+                              : deadlineMeta.tone === "amber"
+                              ? "amber"
+                              : deadlineMeta.tone === "lime"
+                              ? "lime"
+                              : "indigo"
+                          }
+                        >
+                          <CalendarClock className="h-3 w-3" />
+                          {deadlineMeta.label}
+                        </Badge>
+                      )}
                       <Badge variant="indigo">Priority: {project.priority}</Badge>
                     </div>
                   </div>

@@ -27,6 +27,7 @@ import {
   previewSmeInviteUser,
   previewSmeManageService,
   previewSmeRevokeInvitation,
+  previewSmeDeleteUser,
   previewSmeTransferClientOwnership,
   previewSmeUpdateUser,
   previewSubmitDeliverable,
@@ -66,6 +67,7 @@ import {
   sbSmeManageService,
   sbSmeTransferClientOwnership,
   sbSmeUpdateUser,
+  sbSmeDeleteUser,
   sbSubmitDeliverable,
   sbUpdateClient,
   sbUpdateProject,
@@ -523,6 +525,13 @@ export async function smeRevokeInvitation(actor: Profile, invitationId: string) 
     return;
   }
   previewSmeRevokeInvitation(actor, invitationId);
+}
+
+export async function smeDeleteUser(actor: Profile, userId: string) {
+  if (isSupabaseConfigured()) {
+    return sbSmeDeleteUser(actor, userId);
+  }
+  return previewSmeDeleteUser(actor, userId);
 }
 
 export async function smeManageService(

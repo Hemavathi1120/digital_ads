@@ -15,6 +15,7 @@ import {
   FolderKanban,
   Briefcase,
   Trash2,
+  CalendarClock,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProjectTileCard } from "@/components/projects/ProjectTileCard";
@@ -49,7 +50,7 @@ import {
 } from "@/components/ui/dialog";
 import { useAppContext } from "@/components/providers/AppProviders";
 import { useWorkspaceSnapshot } from "@/lib/hooks/useWorkspaceSnapshot";
-import { cn } from "@/lib/utils";
+import { cn, getDeadlineMeta } from "@/lib/utils";
 import {
   AssetItem,
   ClientFileRef,
@@ -140,6 +141,7 @@ export function ArtDirectorProjectsClient({
     router.replace("/art-director", { scroll: false });
   }
   const [filter, setFilter] = useState<ProjectFilter>("all");
+  const [sortByDeadline, setSortByDeadline] = useState(true);
   const [search, setSearch] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [projectToDelete, setProjectToDelete] = useState<EnrichedProject | null>(null);
@@ -161,6 +163,7 @@ export function ArtDirectorProjectsClient({
   const [requirements, setRequirements] = useState("");
   const [additionalInstructions, setAdditionalInstructions] = useState("");
   const [priority, setPriority] = useState<ProjectPriority>("medium");
+  const [deadline, setDeadline] = useState("");
   const [preferredDepartments, setPreferredDepartments] = useState<DepartmentKey[]>([]);
 
   // Returning Client / Repeat Campaign fields
@@ -173,13 +176,14 @@ export function ArtDirectorProjectsClient({
   const [repeatTitle, setRepeatTitle] = useState("");
   const [repeatRequirements, setRepeatRequirements] = useState("");
   const [repeatInstructions, setRepeatInstructions] = useState("");
+  const [repeatDeadline, setRepeatDeadline] = useState("");
   const [repeatFeedbackSummary, setRepeatFeedbackSummary] = useState("");
   const [reusedAssetIds, setReusedAssetIds] = useState<string[]>([]);
   const [reusedPromptIds, setReusedPromptIds] = useState<string[]>([]);
 
   const filteredProjects = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return projects.filter((p) => {
+    const list = projects.filter((p) => {
       if (selectedClientId && p.clientId !== selectedClientId) {
         return false;
       }
@@ -200,7 +204,18 @@ export function ArtDirectorProjectsClient({
       if (filter === "completed") return p.status === "completed";
       return true;
     });
-  }, [projects, search, filter, selectedClientId]);
+    if (!sortByDeadline) return list;
+    return [...list].sort((a, b) => {
+      const aDone = a.status === "completed" || a.status === "internally_approved";
+      const bDone = b.status === "completed" || b.status === "internally_approved";
+      const aMeta = getDeadlineMeta(a.deadline ?? a.client?.deadline, aDone);
+      const bMeta = getDeadlineMeta(b.deadline ?? b.client?.deadline, bDone);
+      const aRank = aMeta ? aMeta.urgencyRank : aDone ? 200_000 : 50_000;
+      const bRank = bMeta ? bMeta.urgencyRank : bDone ? 200_000 : 50_000;
+      if (aRank !== bRank) return aRank - bRank;
+      return b.lastActivityAt.localeCompare(a.lastActivityAt);
+    });
+  }, [projects, search, filter, selectedClientId, sortByDeadline]);
 
   const filteredClients = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -273,6 +288,51 @@ export function ArtDirectorProjectsClient({
     }
   }
 
+  async function updateClientProfilePicture(clientId: string, file: File | null) {
+    setUploading(true);
+    try {
+      let nextLogoUrl: string | null = null;
+      if (file) {
+        const formData = new FormData();
+        formData.append("file", file);
+        formData.append("bucket", "brand-assets");
+        const upRes = await fetch("/api/upload", { method: "POST", body: formData });
+        const upData = (await upRes.json()) as { url?: string; error?: string };
+        if (!upRes.ok || !upData.url) {
+          toast({
+            title: "Upload failed",
+            description: upData.error ?? "Unable to upload profile picture",
+            variant: "error",
+          });
+          return;
+        }
+        nextLogoUrl = upData.url;
+      }
+
+      const res = await fetch("/api/clients", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: clientId, logoUrl: nextLogoUrl }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        toast({
+          title: "Update failed",
+          description: data.error ?? "Unable to save client profile picture",
+          variant: "error",
+        });
+        return;
+      }
+      toast({
+        title: nextLogoUrl ? "Client Profile Picture Updated" : "Profile Picture Removed",
+        variant: "success",
+      });
+      await refresh();
+    } finally {
+      setUploading(false);
+    }
+  }
+
   function resetModal() {
     setBusinessName("");
     setContactPerson("");
@@ -286,6 +346,7 @@ export function ArtDirectorProjectsClient({
     setRequirements("");
     setAdditionalInstructions("");
     setPriority("medium");
+    setDeadline("");
     setPreferredDepartments([]);
     setRepeatClientId("");
     setHistoryCampaigns([]);
@@ -295,6 +356,7 @@ export function ArtDirectorProjectsClient({
     setRepeatTitle("");
     setRepeatRequirements("");
     setRepeatInstructions("");
+    setRepeatDeadline("");
     setRepeatFeedbackSummary("");
     setReusedAssetIds([]);
     setReusedPromptIds([]);
@@ -360,6 +422,7 @@ export function ArtDirectorProjectsClient({
           referenceFiles,
           requirements: requirements || `${businessName} digital deliverables brief`,
           additionalInstructions,
+          deadline: deadline || null,
           priority,
           publicationStatus: pubStatus,
           assignedMemberIds: [],
@@ -408,6 +471,7 @@ export function ArtDirectorProjectsClient({
           title: repeatTitle,
           requirements: repeatRequirements,
           additionalInstructions: repeatInstructions,
+          deadline: repeatDeadline || null,
           priority,
           publicationStatus: pubStatus,
           preferredDepartments,
@@ -619,30 +683,93 @@ export function ArtDirectorProjectsClient({
                 ))}
               </div>
 
-              <div className="group relative w-full sm:w-64">
-                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground transition-colors group-focus-within:text-[#592CE5] dark:group-focus-within:text-[#EADFFF]" />
-                <Input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder={selectedClient ? "Search project or owner..." : "Search client or project..."}
-                  className="h-9 rounded-full bg-surface/90 pl-9"
-                />
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedClient && (
+                  <button
+                    type="button"
+                    onClick={() => setSortByDeadline((v) => !v)}
+                    className={cn(
+                      "inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-all cursor-pointer",
+                      sortByDeadline
+                        ? "border-[#592CE5]/45 bg-[#EADFFF]/85 text-[#3E346F] dark:border-[#EADFFF]/30 dark:bg-[#3E346F]/65 dark:text-[#EADFFF]"
+                        : "border-border/80 bg-surface/90 text-muted-foreground hover:text-foreground"
+                    )}
+                    title="Sort projects by soonest deadline"
+                  >
+                    <CalendarClock className="h-3.5 w-3.5" />
+                    <span>{sortByDeadline ? "Deadline Priority" : "Recent First"}</span>
+                  </button>
+                )}
+                <div className="group relative w-full sm:w-64">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground transition-colors group-focus-within:text-[#592CE5] dark:group-focus-within:text-[#EADFFF]" />
+                  <Input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder={selectedClient ? "Search project or owner..." : "Search client or project..."}
+                    className="h-9 rounded-full bg-surface/90 pl-9"
+                  />
+                </div>
               </div>
             </div>
 
             {/* Pattern: Clients Grid -> Click Client -> Static Business Details + Client's Projects Grid */}
             {selectedClient && (
               <div className="rounded-[24px] border border-border/85 bg-surface/85 p-5 shadow-sm ring-1 ring-inset ring-white/40 backdrop-blur-xl dark:bg-[#171324]/85 dark:ring-white/6">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3">
-                  <div>
-                    <h2 className="font-heading text-sm font-bold text-foreground">
-                      Static Business Details — {selectedClient.businessName}
-                    </h2>
-                    <p className="text-[11px] text-muted-foreground">
-                      Stored once per client and attached automatically whenever a new campaign is published.
-                    </p>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
+                  <div className="flex items-center gap-3">
+                    {selectedClient.logoUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={selectedClient.logoUrl}
+                        alt={selectedClient.businessName}
+                        className="h-11 w-11 shrink-0 rounded-2xl border border-border object-cover shadow-2xs"
+                      />
+                    ) : (
+                      <Avatar name={selectedClient.businessName} size="md" />
+                    )}
+                    <div>
+                      <h2 className="font-heading text-sm font-bold text-foreground">
+                        Static Business Details — {selectedClient.businessName}
+                      </h2>
+                      <p className="text-[11px] text-muted-foreground">
+                        Stored once per client and attached automatically whenever a new campaign is published.
+                      </p>
+                    </div>
                   </div>
-                  <Badge variant="neutral">Static Client Profile</Badge>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-surface/90 px-3 text-xs font-medium text-foreground shadow-2xs transition-colors hover:border-[#592CE5]/40 hover:bg-muted">
+                      <Upload className="h-3.5 w-3.5 text-[#592CE5] dark:text-[#EADFFF]" />
+                      <span>
+                        {uploading
+                          ? "Uploading..."
+                          : selectedClient.logoUrl
+                          ? "Change Profile Picture"
+                          : "Upload Profile Picture"}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        disabled={uploading}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void updateClientProfilePicture(selectedClient.id, f);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                    {selectedClient.logoUrl && (
+                      <button
+                        type="button"
+                        disabled={uploading}
+                        onClick={() => void updateClientProfilePicture(selectedClient.id, null)}
+                        className="inline-flex h-8 items-center rounded-full border border-border/80 px-2.5 text-[11px] font-medium text-rose-600 transition-colors hover:border-rose-400/50 hover:bg-rose-500/10 dark:text-rose-400 cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    )}
+                    <Badge variant="neutral">Static Client Profile</Badge>
+                  </div>
                 </div>
                 <div className="mt-3.5 grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2 lg:grid-cols-5">
                   <div className="rounded-xl border border-border/60 bg-muted/30 px-3 py-2">
@@ -918,21 +1045,54 @@ export function ArtDirectorProjectsClient({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3 pt-1">
-                    <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface/60 p-3 text-center hover:bg-muted/40">
-                      <Upload className="mb-1 h-4 w-4 text-muted-foreground" />
-                      <span className="font-medium">{logoUrl ? "Logo Attached" : "Brand Logo"}</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        disabled={uploading}
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) void uploadFile(f, "logo");
-                        }}
-                      />
-                    </label>
+                  <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
+                    <div className="flex items-center justify-between gap-3 rounded-2xl border border-dashed border-border bg-surface/60 p-3">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        {logoUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={logoUrl}
+                            alt={businessName || "Client Profile"}
+                            className="h-10 w-10 shrink-0 rounded-xl border border-border object-cover"
+                          />
+                        ) : (
+                          <Avatar name={businessName || "Client"} size="sm" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-foreground">
+                            Client Profile Picture
+                          </p>
+                          <p className="truncate text-[10px] text-muted-foreground">
+                            {logoUrl ? "Picture ready" : "Brand logo / avatar"}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <label className="cursor-pointer rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] font-medium hover:border-[#592CE5]/40 hover:bg-muted">
+                          {logoUrl ? "Change" : "Upload"}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            disabled={uploading}
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) void uploadFile(f, "logo");
+                              e.target.value = "";
+                            }}
+                          />
+                        </label>
+                        {logoUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setLogoUrl(null)}
+                            className="text-[11px] font-medium text-rose-500 hover:underline cursor-pointer"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </div>
 
                     <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface/60 p-3 text-center hover:bg-muted/40">
                       <ImageIcon className="mb-1 h-4 w-4 text-muted-foreground" />
@@ -962,17 +1122,27 @@ export function ArtDirectorProjectsClient({
                     </p>
                   </div>
 
-                  <div>
-                    <label className="mb-1 block font-medium">Priority</label>
-                    <Select
-                      value={priority}
-                      onChange={(e) => setPriority(e.target.value as ProjectPriority)}
-                    >
-                      <option value="low">Low</option>
-                      <option value="medium">Medium</option>
-                      <option value="high">High</option>
-                      <option value="urgent">Urgent</option>
-                    </Select>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block font-medium">Priority</label>
+                      <Select
+                        value={priority}
+                        onChange={(e) => setPriority(e.target.value as ProjectPriority)}
+                      >
+                        <option value="low">Low</option>
+                        <option value="medium">Medium</option>
+                        <option value="high">High</option>
+                        <option value="urgent">Urgent</option>
+                      </Select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block font-medium">Deadline</label>
+                      <Input
+                        type="date"
+                        value={deadline}
+                        onChange={(e) => setDeadline(e.target.value)}
+                      />
+                    </div>
                   </div>
 
                   <div>
@@ -1103,7 +1273,7 @@ export function ArtDirectorProjectsClient({
                     />
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <div>
                       <label className="mb-1 block font-medium">Campaign Title</label>
                       <Input
@@ -1123,6 +1293,14 @@ export function ArtDirectorProjectsClient({
                         <option value="high">High</option>
                         <option value="urgent">Urgent</option>
                       </Select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block font-medium">Deadline</label>
+                      <Input
+                        type="date"
+                        value={repeatDeadline}
+                        onChange={(e) => setRepeatDeadline(e.target.value)}
+                      />
                     </div>
                   </div>
 

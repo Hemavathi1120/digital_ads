@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { DeleteMemberDialog, TileDeleteButton } from "@/components/projects/DeleteProjectDialog";
 import {
   VerticalTile,
   TILE_STAGGER_CONTAINER,
@@ -76,6 +77,7 @@ export function RoleAssignmentGallery({
   const [submitting, setSubmitting] = useState(false);
 
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [memberToDelete, setMemberToDelete] = useState<Profile | null>(null);
   const editingUser = profiles.find((p) => p.id === editingUserId) ?? null;
   const [editRole, setEditRole] = useState<RoleKey>("team_member");
   const [editDepts, setEditDepts] = useState<DepartmentKey[]>(["content_creator"]);
@@ -322,6 +324,14 @@ export function RoleAssignmentGallery({
                 accent={u.isActive ? (u.roleKey === "art_director" ? "indigo" : "lime") : "amber"}
                 backgroundImage="/images/tile-roles.jpg"
                 ariaLabel={`Edit ${u.fullName}`}
+                topLeft={
+                  u.id !== currentUser.id ? (
+                    <TileDeleteButton
+                      ariaLabel={`Delete ${u.fullName}`}
+                      onClick={() => setMemberToDelete(u)}
+                    />
+                  ) : undefined
+                }
                 topRight={
                   <Badge variant={u.isActive ? "lime" : "danger"}>
                     {u.isActive ? "Active" : "Inactive"}
@@ -603,24 +613,36 @@ export function RoleAssignmentGallery({
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
                   {editingUser.id !== currentUser.id ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={editingUser.isActive ? "outline" : "secondary"}
-                      onClick={() => void toggleActive(editingUser.id, !editingUser.isActive)}
-                    >
-                      {editingUser.isActive ? (
-                        <>
-                          <Ban className="mr-1.5 h-3.5 w-3.5 text-rose-500" />
-                          Deactivate Account
-                        </>
-                      ) : (
-                        <>
-                          <CheckCircle2 className="mr-1.5 h-3.5 w-3.5 text-emerald-500" />
-                          Activate Account
-                        </>
-                      )}
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={editingUser.isActive ? "outline" : "secondary"}
+                        onClick={() => void toggleActive(editingUser.id, !editingUser.isActive)}
+                      >
+                        {editingUser.isActive ? (
+                          <>
+                            <Ban className="mr-1.5 h-3.5 w-3.5 text-rose-500" />
+                            Deactivate Account
+                          </>
+                        ) : (
+                          <>
+                            <CheckCircle2 className="mr-1.5 h-3.5 w-3.5 text-emerald-500" />
+                            Activate Account
+                          </>
+                        )}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setMemberToDelete(editingUser)}
+                        className="hover:border-rose-400/50 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
+                      >
+                        <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                        Delete
+                      </Button>
+                    </div>
                   ) : (
                     <span className="text-[11px] text-muted-foreground">Current signed-in Art Director</span>
                   )}
@@ -643,6 +665,15 @@ export function RoleAssignmentGallery({
           </motion.div>
         )}
       </AnimatePresence>
+
+      <DeleteMemberDialog
+        member={memberToDelete}
+        onClose={() => setMemberToDelete(null)}
+        onDeleted={async () => {
+          setEditingUserId(null);
+          await refresh();
+        }}
+      />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth/guards";
-import { smeInviteUser, smeRevokeInvitation, smeUpdateUser } from "@/lib/data/repository";
+import { smeDeleteUser, smeInviteUser, smeRevokeInvitation, smeUpdateUser } from "@/lib/data/repository";
 import { DepartmentKey, RoleKey } from "@/types/domain";
 
 export async function POST(request: Request) {
@@ -79,15 +79,21 @@ export async function DELETE(request: Request) {
   if (!auth.ok) return auth.response;
   const { searchParams } = new URL(request.url);
   const invitationId = searchParams.get("invitationId");
-  if (!invitationId) {
-    return NextResponse.json({ error: "invitationId is required" }, { status: 400 });
+  const userId = searchParams.get("userId");
+
+  if (!invitationId && !userId) {
+    return NextResponse.json({ error: "userId or invitationId is required" }, { status: 400 });
   }
   try {
-    await smeRevokeInvitation(auth.user, invitationId);
+    if (userId) {
+      await smeDeleteUser(auth.user, userId);
+      return NextResponse.json({ ok: true });
+    }
+    await smeRevokeInvitation(auth.user, invitationId!);
     return NextResponse.json({ ok: true });
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to revoke invitation" },
+      { error: err instanceof Error ? err.message : "Failed to complete deletion" },
       { status: 400 }
     );
   }
