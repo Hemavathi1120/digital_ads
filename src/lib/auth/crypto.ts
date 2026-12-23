@@ -54,3 +54,33 @@ export function verifySessionToken(token: string | undefined | null): PreviewSes
   }
 }
 
+export function signClientReviewToken(projectId: string): string {
+  const encoded = Buffer.from(JSON.stringify({ k: "cr", p: projectId }), "utf8").toString("base64url");
+  const sig = crypto.createHmac("sha256", getSecret()).update(`cr:${encoded}`).digest("base64url");
+  return `${encoded}.${sig}`;
+}
+
+export function verifyClientReviewToken(token: string | undefined | null): string | null {
+  if (!token) return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  const expected = crypto.createHmac("sha256", getSecret()).update(`cr:${encoded}`).digest("base64url");
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expected);
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as { k?: string; p?: string };
+    if (parsed.k !== "cr" || !parsed.p) return null;
+    return parsed.p;
+  } catch {
+    return null;
+  }
+}
+
+export function getClientApprovalPath(projectId: string): string {
+  return `/client-review/${signClientReviewToken(projectId)}`;
+}
+

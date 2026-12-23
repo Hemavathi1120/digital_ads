@@ -127,7 +127,7 @@ export function VerticalTile({
           : undefined
       }
       className={cn(
-        "group relative flex aspect-[5/6] w-full flex-col justify-between overflow-hidden rounded-[26px] border bg-surface/92 p-4 shadow-[0_8px_28px_-10px_rgba(21,18,31,0.09)] ring-1 ring-inset ring-white/55 backdrop-blur-2xl transition-all duration-300 select-none hover:shadow-[0_22px_44px_-14px_rgba(62,52,111,0.24)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#592CE5] dark:bg-[#171324]/92 dark:ring-white/8 dark:shadow-[0_14px_34px_-14px_rgba(0,0,0,0.6)] dark:hover:shadow-[0_22px_46px_-12px_rgba(89,44,229,0.32)]",
+        "group relative flex aspect-[4/5] w-full flex-col justify-between overflow-hidden rounded-[22px] border bg-surface/95 p-3.5 shadow-[0_10px_28px_-12px_rgba(21,18,31,0.1)] ring-1 ring-inset ring-white/50 backdrop-blur-2xl transition-all duration-300 select-none hover:shadow-[0_20px_42px_-14px_rgba(62,52,111,0.22)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#592CE5] dark:bg-[#141020]/95 dark:ring-white/8 dark:shadow-[0_14px_32px_-14px_rgba(0,0,0,0.65)] dark:hover:shadow-[0_20px_44px_-12px_rgba(89,44,229,0.28)]",
         interactive && onClick && "cursor-pointer",
         accentBorder,
         className
@@ -136,9 +136,9 @@ export function VerticalTile({
       {/* Top optical specular highlight */}
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-x-8 top-0 z-10 h-px bg-gradient-to-r from-transparent via-white/85 to-transparent dark:via-white/25"
+        className="pointer-events-none absolute inset-x-8 top-0 z-10 h-px bg-gradient-to-r from-transparent via-white/80 to-transparent dark:via-white/20"
       />
-      {/* Optional atmospheric studio artwork layer */}
+      {/* Studio backdrop image fading smoothly into bottom typography zone */}
       {backgroundImage && (
         <>
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -146,20 +146,20 @@ export function VerticalTile({
             src={backgroundImage}
             alt=""
             aria-hidden
-            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-32 transition-all duration-500 group-hover:scale-105 group-hover:opacity-50 dark:opacity-42 dark:group-hover:opacity-60"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-52 transition-all duration-500 ease-out group-hover:scale-105 group-hover:opacity-68 dark:opacity-55 dark:group-hover:opacity-72"
           />
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-surface via-surface/88 to-surface/28 dark:from-[#120E1D] dark:via-[#151123]/82 dark:to-[#120E1D]/28"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-surface via-surface/88 via-[38%] to-surface/10 dark:from-[#100D19] dark:via-[#120E1D]/76 dark:via-[40%] dark:to-[#100D19]/15"
           />
         </>
       )}
 
-      {/* Subtle ambient radial gradient inside the portrait glass frame */}
+      {/* Subtle studio top spotlight */}
       <div
         aria-hidden
         className={cn(
-          "pointer-events-none absolute inset-0 bg-gradient-to-b opacity-65 transition-opacity duration-300 group-hover:opacity-100",
+          "pointer-events-none absolute inset-0 bg-gradient-to-b opacity-55 transition-opacity duration-300 group-hover:opacity-90",
           accentGlow
         )}
       />
@@ -175,13 +175,13 @@ export function VerticalTile({
         {topRight}
       </div>
 
-      {/* Upper / Central Icon Showcase */}
-      <div className="relative z-10 flex flex-1 items-center justify-center py-2">
+      {/* Upper / Central Showcase */}
+      <div className="relative z-10 flex flex-1 items-center justify-center py-1">
         {visual}
       </div>
 
-      {/* Lower Title & Minimal Footer */}
-      <div className="relative z-10 space-y-1.5 border-t border-border/50 pt-2.5">
+      {/* Seamless Bottom Title & Minimal Metadata */}
+      <div className="relative z-10 space-y-1.5 pt-2">
         {footer}
       </div>
     </motion.div>

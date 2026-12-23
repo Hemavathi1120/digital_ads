@@ -14,11 +14,11 @@ export function PreferredTrackBadges({ departmentKeys }: PreferredTrackBadgesPro
   if (labels.length === 0) return null;
 
   return (
-    <div className="flex max-w-full flex-wrap items-center justify-center gap-1 px-2">
+    <div className="flex max-w-full flex-wrap items-center gap-1">
       {labels.map((track) => (
         <span
           key={track}
-          className="rounded-full border border-[#592CE5]/30 bg-surface/80 px-2 py-0.5 text-[10px] font-semibold tracking-tight text-[#3E346F] shadow-2xs backdrop-blur-md dark:border-[#EADFFF]/25 dark:bg-[#15121F]/80 dark:text-[#EADFFF]"
+          className="rounded-full bg-[#3E346F]/12 px-2 py-0.5 text-[10px] font-medium tracking-tight text-[#3E346F] dark:bg-white/10 dark:text-[#EADFFF]"
         >
           {track}
         </span>

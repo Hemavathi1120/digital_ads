@@ -6,7 +6,7 @@ import { PREVIEW_COOKIE_NAME } from "@/lib/auth/session";
 import { getPortalPathForRole } from "@/lib/auth/guards";
 import { RoleKey } from "@/types/domain";
 
-const PUBLIC_PATHS = ["/login", "/auth/setup-password", "/accept-invite"];
+const PUBLIC_PATHS = ["/login", "/auth/setup-password", "/accept-invite", "/client-review"];
 
 export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
@@ -126,7 +126,8 @@ export async function proxy(request: NextRequest) {
     }
     if (
       pathname.startsWith("/sme") ||
-      pathname.startsWith("/client") ||
+      pathname === "/client" ||
+      pathname.startsWith("/client/") ||
       pathname.startsWith("/vault") ||
       pathname === "/projects"
     ) {
@@ -160,6 +161,6 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|webp)$).*)"],
+  matcher: ["/((?!_next/static|_next/image|api/upload|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|webp)$).*)"],
 };
 

@@ -1,22 +1,27 @@
 "use client";
 
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence, LayoutGroup, useReducedMotion } from "framer-motion";
 import {
+  ArrowRight,
   Briefcase,
   CalendarClock,
   CheckCircle2,
   Copy,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileText,
   Film,
   Globe,
   History,
   Image as ImageIcon,
+  KeyRound,
   Layers,
   Link2,
+  Loader2,
   Mail,
   MapPin,
   MessageSquare,
@@ -34,8 +39,10 @@ import {
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { ProductionPromptDraftPayload } from "@/components/ai/PromptAgentPanel";
 import { DeleteProjectDialog } from "@/components/projects/DeleteProjectDialog";
 import { PreferredTrackPicker } from "@/components/projects/PreferredTrackPicker";
+import { ProjectCanvasBoard } from "@/components/projects/ProjectCanvasBoard";
 import { ProjectTunnel } from "@/components/tunnel/ProjectTunnel";
 import {
   VerticalTile,
@@ -57,7 +64,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useAppContext } from "@/components/providers/AppProviders";
-import { cn, formatDateTime, formatRelativeTime, getDeadlineMeta, toDateInputValue } from "@/lib/utils";
+import { uploadWorkspaceFile } from "@/lib/upload-client";
+import { cn, copyToClipboard, formatDateTime, formatRelativeTime, getDeadlineMeta, isImageMediaUrl, toDateInputValue } from "@/lib/utils";
 import {
   AssetCategory,
   AssetItem,
@@ -100,6 +108,7 @@ const TOOL_OPTIONS = [
   "Claude",
   "Grok",
   "Google Flow",
+  "Veo",
   "Antigravity",
   "Figma",
   "GitHub",
@@ -107,14 +116,27 @@ const TOOL_OPTIONS = [
   "Meta Ads Manager",
 ];
 
-function isImageUrl(url: string | null | undefined, mime?: string | null) {
-  if (mime?.startsWith("image/")) return true;
-  return Boolean(url && /\.(png|jpe?g|webp|gif|svg)(\?|$)/i.test(url));
-}
+const WORKSPACE_SECTIONS: Array<{
+  key: WorkspaceTileKey;
+  step: number;
+  title: string;
+  shortTitle: string;
+}> = [
+  { key: "brand", step: 1, title: "Brand & Product Brief", shortTitle: "Brand Kit & Brief" },
+  { key: "production", step: 2, title: "Production Workspace", shortTitle: "Production Workspace" },
+  { key: "review", step: 3, title: "Review & Approval", shortTitle: "Review & Approval" },
+];
 
 function isVideoUrl(url: string | null | undefined, mime?: string | null) {
   if (mime?.startsWith("video/")) return true;
-  return Boolean(url && /\.(mp4|webm|mov|m4v)(\?|$)/i.test(url));
+  if (!url) return false;
+  let decoded = url;
+  try {
+    decoded = decodeURIComponent(url);
+  } catch {
+    decoded = url;
+  }
+  return /\.(mp4|webm|mov|m4v)(\?|$|&)/i.test(decoded);
 }
 
 export function ProjectWorkspaceClient({
@@ -148,34 +170,50 @@ export function ProjectWorkspaceClient({
     : "/team";
 
   const tileParam = searchParams.get("tile");
-  const activeTile: WorkspaceTileKey | null =
-    tileParam === "brand" || tileParam === "production" || tileParam === "review"
-      ? tileParam
+  const activeTile: WorkspaceTileKey =
+    tileParam === "production" || tileParam === "review" ? tileParam : "brand";
+
+  const activeSectionIdx = WORKSPACE_SECTIONS.findIndex((s) => s.key === activeTile);
+  const prevWorkspaceSection =
+    activeSectionIdx > 0 ? WORKSPACE_SECTIONS[activeSectionIdx - 1] : null;
+  const nextWorkspaceSection =
+    activeSectionIdx >= 0 && activeSectionIdx < WORKSPACE_SECTIONS.length - 1
+      ? WORKSPACE_SECTIONS[activeSectionIdx + 1]
       : null;
 
-  const pushedTileRef = useRef(false);
+  const [slideDir, setSlideDir] = useState<1 | -1>(1);
+  const swipeTouchRef = useRef<{ x: number; y: number } | null>(null);
+  const swipePointerRef = useRef<{ x: number; y: number; pointerType: string } | null>(null);
+  const swipeWheelRef = useRef<{ accX: number; lastTs: number }>({ accX: 0, lastTs: 0 });
+  const swipeLockUntilRef = useRef<number>(0);
 
   const setTileParam = useCallback(
-    (nextTile: WorkspaceTileKey | null) => {
+    (nextTile: WorkspaceTileKey) => {
       if (nextTile === activeTile) return;
-      if (nextTile !== null) {
-        pushedTileRef.current = true;
-        const suffix = !isAD && fromTabParam === "my" ? "&from=my" : "";
-        router.push(`/projects/${project.id}?tile=${nextTile}${suffix}`, { scroll: false });
-        return;
+      const curIdx = WORKSPACE_SECTIONS.findIndex((s) => s.key === activeTile);
+      const nxtIdx = WORKSPACE_SECTIONS.findIndex((s) => s.key === nextTile);
+      setSlideDir(nxtIdx >= curIdx ? 1 : -1);
+      try {
+        window.sessionStorage.removeItem("datai2i:projectReturnProjectId");
+      } catch {
+        // Ignore storage restriction
       }
-      if (pushedTileRef.current) {
-        pushedTileRef.current = false;
-        router.back();
-        return;
-      }
-      const fallbackUrl =
-        !isAD && fromTabParam === "my"
-          ? `/projects/${project.id}?from=my`
-          : `/projects/${project.id}`;
-      router.replace(fallbackUrl, { scroll: false });
+      const suffix = !isAD && fromTabParam === "my" ? "from=my" : "";
+      const qs = suffix ? `tile=${nextTile}&${suffix}` : `tile=${nextTile}`;
+      router.push(`/projects/${project.id}?${qs}`, { scroll: false });
     },
     [activeTile, fromTabParam, isAD, project.id, router]
+  );
+
+  const triggerSlide = useCallback(
+    (direction: "next" | "prev") => {
+      if (Date.now() < swipeLockUntilRef.current) return;
+      const target = direction === "next" ? nextWorkspaceSection : prevWorkspaceSection;
+      if (!target) return;
+      swipeLockUntilRef.current = Date.now() + 500;
+      setTileParam(target.key);
+    },
+    [nextWorkspaceSection, prevWorkspaceSection, setTileParam]
   );
 
   const uploadModeParam = searchParams.get("upload");
@@ -229,6 +267,7 @@ export function ProjectWorkspaceClient({
   // ── Block 2: Brand Details & Product Requirements ───────────────────
   const [editingBrand, setEditingBrand] = useState(false);
   const [uploadingBrandLogo, setUploadingBrandLogo] = useState(false);
+  const [brandLogoPreviewUrl, setBrandLogoPreviewUrl] = useState<string | null>(null);
   const [brandPreviewFile, setBrandPreviewFile] = useState<ClientFileRef | null>(null);
   const [brandForm, setBrandForm] = useState({
     businessName: client?.businessName ?? "",
@@ -250,24 +289,23 @@ export function ProjectWorkspaceClient({
   async function handleBrandLogoSelect(files: FileList | null) {
     const file = files?.[0];
     if (!file) return;
+    const isImg = isImageMediaUrl(null, file.type) || isImageMediaUrl(file.name);
+    const localUrl = isImg ? URL.createObjectURL(file) : null;
+    if (localUrl) setBrandLogoPreviewUrl(localUrl);
     setUploadingBrandLogo(true);
     try {
-      const fd = new FormData();
-      fd.append("file", file);
-      fd.append("bucket", "brand-assets");
-      const res = await fetch("/api/upload", { method: "POST", body: fd });
-      const data = (await res.json()) as { url?: string; error?: string };
-      if (!res.ok || !data.url) {
-        toast({
-          title: "Upload failed",
-          description: data.error ?? "Unable to upload profile picture",
-          variant: "error",
-        });
-        return;
-      }
-      setBrandForm((prev) => ({ ...prev, logoUrl: data.url ?? null }));
+      const uploaded = await uploadWorkspaceFile(file, "brand-assets");
+      setBrandForm((prev) => ({ ...prev, logoUrl: uploaded.url }));
       toast({ title: "Client profile picture ready", variant: "success" });
+    } catch (err) {
+      toast({
+        title: "Upload failed",
+        description: err instanceof Error ? err.message : "Unable to upload profile picture",
+        variant: "error",
+      });
     } finally {
+      setBrandLogoPreviewUrl(null);
+      if (localUrl) URL.revokeObjectURL(localUrl);
       setUploadingBrandLogo(false);
     }
   }
@@ -360,16 +398,46 @@ export function ProjectWorkspaceClient({
   const [promptTool, setPromptTool] = useState("ChatGPT");
   const [promptModel, setPromptModel] = useState("");
   const [promptText, setPromptText] = useState("");
+  const [promptAccountEmail, setPromptAccountEmail] = useState("");
+  const [promptAccountPassword, setPromptAccountPassword] = useState("");
+  const [showPromptAccountPw, setShowPromptAccountPw] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
+  const [uploadPreviewUrl, setUploadPreviewUrl] = useState<string | null>(null);
+
+  const handleSaveAgentPromptAsProduction = useCallback(
+    (draft: ProductionPromptDraftPayload) => {
+      setUploadCategory("prompt");
+      setUploadTitle(draft.title || "AI Generated Prompt");
+      setPromptTool(TOOL_OPTIONS.includes(draft.tool) ? draft.tool : "Gemini");
+      setPromptModel(draft.model || "");
+      setPromptText(draft.promptText || "");
+      setUploadComments("");
+      setUploadFileUrl("");
+      setUploadFileName("");
+      setUploadStoragePath(null);
+      setUploadMime(null);
+      setUploadSize(null);
+      setUploadPreviewUrl(null);
+      setPromptAccountEmail("");
+      setPromptAccountPassword("");
+      setOverlayParam({ upload: "prompt" });
+    },
+    [setOverlayParam]
+  );
 
   // Prompt version creation inside expanded prompt tile
   const [creatingPromptVersion, setCreatingPromptVersion] = useState(false);
   const [newVerTool, setNewVerTool] = useState("ChatGPT");
   const [newVerModel, setNewVerModel] = useState("");
   const [newVerPrompt, setNewVerPrompt] = useState("");
+  const [newVerAccountEmail, setNewVerAccountEmail] = useState("");
+  const [newVerAccountPassword, setNewVerAccountPassword] = useState("");
+  const [showNewVerAccountPw, setShowNewVerAccountPw] = useState(false);
+  const [showSavedPromptPw, setShowSavedPromptPw] = useState(false);
   const [newVerFileUrl, setNewVerFileUrl] = useState("");
   const [newVerFileName, setNewVerFileName] = useState("");
   const [uploadingVerFile, setUploadingVerFile] = useState(false);
+  const [newVerPreviewUrl, setNewVerPreviewUrl] = useState<string | null>(null);
 
   const promptGroups = useMemo<PromptVersionGroup[]>(() => {
     const map = new Map<string, PromptRecord[]>();
@@ -416,29 +484,28 @@ export function ProjectWorkspaceClient({
   ) {
     const file = files?.[0];
     if (!file) return;
+    const isImg = isImageMediaUrl(null, file.type) || isImageMediaUrl(file.name);
+    const localUrl = isImg ? URL.createObjectURL(file) : null;
     if (target === "prompt_version") {
+      if (localUrl) setNewVerPreviewUrl(localUrl);
+      setNewVerFileName(file.name);
       setUploadingVerFile(true);
+    } else if (target === "deliverable") {
+      if (localUrl) setDelivPreviewUrl(localUrl);
+      setDelivFileName(file.name);
+      setUploadingFile(true);
     } else {
+      if (localUrl) setUploadPreviewUrl(localUrl);
+      setUploadFileName(file.name);
+      setUploadMime(file.type || null);
       setUploadingFile(true);
     }
     try {
-      const fd = new FormData();
-      fd.append("file", file);
-      fd.append("bucket", target === "deliverable" ? "deliverables" : "project-assets");
-      const res = await fetch("/api/upload", { method: "POST", body: fd });
-      const data = (await res.json()) as {
-        url?: string;
-        storagePath?: string | null;
-        mimeType?: string;
-        size?: number;
-        error?: string;
-      };
-      if (!res.ok || !data.url) {
-        toast({ title: "Upload failed", description: data.error ?? "Upload error", variant: "error" });
-        return;
-      }
+      const bucket = target === "deliverable" ? "deliverables" : "project-assets";
+      const data = await uploadWorkspaceFile(file, bucket);
       if (target === "deliverable") {
         setDelivFileUrl(data.url);
+        setDelivFileName(file.name);
         if (!delivTitle) setDelivTitle(file.name);
       } else if (target === "prompt_version") {
         setNewVerFileUrl(data.url);
@@ -452,12 +519,24 @@ export function ProjectWorkspaceClient({
         if (!uploadTitle) setUploadTitle(file.name);
       }
       toast({ title: "File ready", description: `${file.name} uploaded.`, variant: "success" });
+    } catch (err) {
+      toast({
+        title: "Upload failed",
+        description: err instanceof Error ? err.message : "Unable to upload file",
+        variant: "error",
+      });
     } finally {
       if (target === "prompt_version") {
+        setNewVerPreviewUrl(null);
         setUploadingVerFile(false);
+      } else if (target === "deliverable") {
+        setDelivPreviewUrl(null);
+        setUploadingFile(false);
       } else {
+        setUploadPreviewUrl(null);
         setUploadingFile(false);
       }
+      if (localUrl) URL.revokeObjectURL(localUrl);
     }
   }
 
@@ -465,6 +544,13 @@ export function ProjectWorkspaceClient({
     setNewVerTool(base.aiTool);
     setNewVerModel(base.model);
     setNewVerPrompt(base.promptText);
+    setNewVerAccountEmail(
+      typeof base.settings?.accountEmail === "string" ? base.settings.accountEmail : ""
+    );
+    setNewVerAccountPassword(
+      typeof base.settings?.accountPassword === "string" ? base.settings.accountPassword : ""
+    );
+    setShowNewVerAccountPw(false);
     setNewVerFileUrl("");
     setNewVerFileName("");
     setCreatingPromptVersion(true);
@@ -479,6 +565,11 @@ export function ProjectWorkspaceClient({
     }
     setBusy(true);
     try {
+      const verSettings: Record<string, string | number | boolean> = {};
+      if (newVerFileName) verSettings.fileName = newVerFileName;
+      if (newVerAccountEmail.trim()) verSettings.accountEmail = newVerAccountEmail.trim();
+      if (newVerAccountPassword) verSettings.accountPassword = newVerAccountPassword;
+
       const res = await fetch(`/api/projects/${project.id}/prompts`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -487,7 +578,7 @@ export function ProjectWorkspaceClient({
           promptText: newVerPrompt,
           aiTool: newVerTool,
           model: newVerModel,
-          settings: newVerFileName ? { fileName: newVerFileName } : {},
+          settings: verSettings,
           outputSummary: "",
           outputUrl: newVerFileUrl || null,
         }),
@@ -498,6 +589,9 @@ export function ProjectWorkspaceClient({
         return;
       }
       setCreatingPromptVersion(false);
+      setNewVerAccountEmail("");
+      setNewVerAccountPassword("");
+      setShowNewVerAccountPw(false);
       setNewVerFileUrl("");
       setNewVerFileName("");
       await refreshDetail();
@@ -527,6 +621,11 @@ export function ProjectWorkspaceClient({
           setBusy(false);
           return;
         }
+        const promptSettings: Record<string, string | number | boolean> = {};
+        if (uploadFileName) promptSettings.fileName = uploadFileName;
+        if (promptAccountEmail.trim()) promptSettings.accountEmail = promptAccountEmail.trim();
+        if (promptAccountPassword) promptSettings.accountPassword = promptAccountPassword;
+
         const res = await fetch(`/api/projects/${project.id}/prompts`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -535,7 +634,7 @@ export function ProjectWorkspaceClient({
             promptText,
             aiTool: promptTool,
             model: promptModel,
-            settings: uploadFileName ? { fileName: uploadFileName } : {},
+            settings: promptSettings,
             outputSummary: "",
             outputUrl: uploadFileUrl || null,
           }),
@@ -577,6 +676,9 @@ export function ProjectWorkspaceClient({
       setUploadExternalUrl("");
       setPromptModel("");
       setPromptText("");
+      setPromptAccountEmail("");
+      setPromptAccountPassword("");
+      setShowPromptAccountPw(false);
       setOverlayParam({ upload: null });
       toast({ title: "Saved to Production Workspace", variant: "success" });
       await refreshDetail();
@@ -590,15 +692,54 @@ export function ProjectWorkspaceClient({
   const [manageOwnerOpen, setManageOwnerOpen] = useState(false);
   const [reviewFeedback, setReviewFeedback] = useState<Record<string, string>>({});
   const [commentBody, setCommentBody] = useState("");
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatSending, setChatSending] = useState(false);
+  const [chatSeenCount, setChatSeenCount] = useState(initialDetail.comments.length);
+  const chatEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!chatOpen) return;
+    const id = requestAnimationFrame(() => {
+      chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [chatOpen, detail.comments.length]);
+
+  const unreadChatCount = chatOpen ? 0 : Math.max(0, detail.comments.length - chatSeenCount);
 
   const [delivTitle, setDelivTitle] = useState("");
   const [delivFileUrl, setDelivFileUrl] = useState("");
+  const [delivFileName, setDelivFileName] = useState("");
+  const [delivPreviewUrl, setDelivPreviewUrl] = useState<string | null>(null);
   const [delivExternalUrl, setDelivExternalUrl] = useState("");
   const [delivNotes, setDelivNotes] = useState("");
   const [targetDeliverableId, setTargetDeliverableId] = useState<string>("");
+  const [submitModalOpen, setSubmitModalOpen] = useState(false);
+  const [selectedDelivVersionId, setSelectedDelivVersionId] = useState<string | null>(null);
 
   const selectedDeliverable: Deliverable | null =
     detail.deliverables.find((d) => d.id === selectedDeliverableId) ?? null;
+
+  function openSubmitTileModal(preselectDeliverable?: Deliverable) {
+    if (preselectDeliverable) {
+      setTargetDeliverableId(preselectDeliverable.id);
+      setDelivTitle(preselectDeliverable.title);
+    } else {
+      const revoked = detail.deliverables.find((d) => d.status === "revision_required");
+      if (isRevision && revoked) {
+        setTargetDeliverableId(revoked.id);
+        setDelivTitle(revoked.title);
+      } else {
+        setTargetDeliverableId("");
+        setDelivTitle("");
+      }
+    }
+    setDelivFileUrl("");
+    setDelivFileName("");
+    setDelivExternalUrl("");
+    setDelivNotes("");
+    setSubmitModalOpen(true);
+  }
 
   async function handleDeliverableAction(isDraft: boolean) {
     if (!delivTitle.trim() && !targetDeliverableId) {
@@ -627,9 +768,11 @@ export function ProjectWorkspaceClient({
       }
       setDelivTitle("");
       setDelivFileUrl("");
+      setDelivFileName("");
       setDelivExternalUrl("");
       setDelivNotes("");
       setTargetDeliverableId("");
+      setSubmitModalOpen(false);
       toast({
         title: isDraft ? "Draft Saved" : "Submitted for Review",
         description: isDraft
@@ -671,8 +814,8 @@ export function ProjectWorkspaceClient({
     const feedback = reviewFeedback[deliverableId]?.trim() || "";
     if (decision === "revision_required" && !feedback) {
       toast({
-        title: "Feedback required",
-        description: "Please enter revision instructions before requesting changes.",
+        title: "Comment required",
+        description: "Please add a review comment explaining what to revise before revoking.",
         variant: "warning",
       });
       return;
@@ -691,9 +834,16 @@ export function ProjectWorkspaceClient({
       }
       if (decision === "approved") {
         setApprovalSuccessId(deliverableId);
+      } else if (approvalSuccessId === deliverableId) {
+        setApprovalSuccessId(null);
       }
+      setReviewFeedback((prev) => ({ ...prev, [deliverableId]: "" }));
       toast({
-        title: decision === "approved" ? "Deliverable Approved" : "Changes Requested",
+        title: decision === "approved" ? "Deliverable Approved" : "Submission Revoked",
+        description:
+          decision === "revision_required"
+            ? "Returned to the team member as a Resubmit tile."
+            : undefined,
         variant: decision === "approved" ? "success" : "warning",
       });
       await refreshDetail();
@@ -727,8 +877,8 @@ export function ProjectWorkspaceClient({
 
   async function handleAddComment(e: React.FormEvent) {
     e.preventDefault();
-    if (!commentBody.trim()) return;
-    setBusy(true);
+    if (!commentBody.trim() || chatSending) return;
+    setChatSending(true);
     try {
       const res = await fetch(`/api/projects/${project.id}/comments`, {
         method: "POST",
@@ -738,9 +888,13 @@ export function ProjectWorkspaceClient({
       if (res.ok) {
         setCommentBody("");
         await refreshDetail();
+        setChatSeenCount((prev) => Math.max(prev + 1, detail.comments.length + 1));
+      } else {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        toast({ title: "Message failed", description: data.error ?? "Unable to send message", variant: "error" });
       }
     } finally {
-      setBusy(false);
+      setChatSending(false);
     }
   }
 
@@ -785,66 +939,137 @@ export function ProjectWorkspaceClient({
     ? "Available"
     : PROJECT_STATUS_META[project.status]?.label ?? project.status;
 
+  const isOverlayActive = Boolean(
+    uploadPanelOpen ||
+      previewAssetId ||
+      previewPromptId ||
+      selectedDeliverableId ||
+      editingBrand ||
+      brandPreviewFile ||
+      submitModalOpen ||
+      deleteDialogOpen ||
+      chatOpen
+  );
+  const prefersReducedMotion = useReducedMotion();
+  const [headerHover, setHeaderHover] = useState<
+    "brand" | "owner" | "deadline" | "status" | null
+  >(null);
+  const accordionSpring = prefersReducedMotion
+    ? { duration: 0.01 }
+    : { type: "spring" as const, stiffness: 205, damping: 27, mass: 0.92 };
+
   return (
     <AppShell
       user={currentUser}
       mode={mode}
       initialNotifications={notifications}
       onRealtimeRefresh={refreshDetail}
-      onBack={activeTile ? () => setTileParam(null) : handleBackToProjectsList}
-      backLabel={activeTile ? "Project Tiles" : "Projects"}
+      onBack={handleBackToProjectsList}
+      backLabel="Projects"
     >
-      {/* Immediately Visible Project Header + Live Progress Tunnel */}
+      {/* Compact Project Header + Slim Live Progress Tunnel */}
       <motion.section
-        initial={{ opacity: 0, y: 8 }}
+        initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.28 }}
-        className="relative mb-7 overflow-hidden rounded-[28px] border border-border/80 bg-surface/90 p-5 shadow-[0_14px_38px_-14px_rgba(62,52,111,0.14)] ring-1 ring-inset ring-white/50 backdrop-blur-2xl sm:p-6 dark:bg-[#171324]/90 dark:ring-white/8 dark:shadow-black/45"
+        transition={{ duration: 0.24 }}
+        className="relative z-30 mb-4 rounded-[20px] border border-border/80 bg-surface/92 px-4 py-3 shadow-[0_10px_28px_-12px_rgba(62,52,111,0.12)] ring-1 ring-inset ring-white/50 backdrop-blur-2xl sm:px-5 sm:py-3.5 dark:bg-[#171324]/92 dark:ring-white/8 dark:shadow-black/45"
       >
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-x-10 top-0 z-10 h-px bg-gradient-to-r from-transparent via-white/80 to-transparent dark:via-white/25"
-        />
-        {/* Subtle top ambient optical glow */}
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src="/images/tile-tunnel.jpg"
-          alt=""
-          aria-hidden
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-12 dark:opacity-22"
-        />
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0 bg-gradient-to-br from-surface/95 via-surface/85 to-surface/90 dark:from-[#15121F]/92 dark:via-[#1B162C]/85 dark:to-[#15121F]/95"
-        />
+          className="pointer-events-none absolute inset-0 overflow-hidden rounded-[20px]"
+        >
+          <div className="pointer-events-none absolute inset-x-10 top-0 z-10 h-px bg-gradient-to-r from-transparent via-white/80 to-transparent dark:via-white/25" />
+          {/* Subtle top ambient optical glow */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/images/tile-tunnel.jpg"
+            alt=""
+            aria-hidden
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-10 dark:opacity-18"
+          />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-surface/95 via-surface/88 to-surface/92 dark:from-[#15121F]/92 dark:via-[#1B162C]/85 dark:to-[#15121F]/95" />
+        </div>
 
-        <div className="relative z-10 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3.5">
+        <div className="relative z-10 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              className="relative flex min-w-0 cursor-default items-center gap-2.5"
+              onMouseEnter={() => setHeaderHover("brand")}
+              onMouseLeave={() => setHeaderHover((p) => (p === "brand" ? null : p))}
+            >
               {client?.logoUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={client.logoUrl}
                   alt={client.businessName}
-                  className="h-11 w-11 rounded-2xl border border-border object-cover shadow-xs"
+                  className="h-8 w-8 shrink-0 rounded-xl border border-border object-cover shadow-2xs"
                 />
               ) : (
-                <Avatar name={client?.businessName || project.title} size="md" />
+                <Avatar name={client?.businessName || project.title} size="sm" className="h-8 w-8 shrink-0" />
               )}
-              <div>
-                <h1 className="font-heading text-xl font-bold tracking-tight text-foreground sm:text-2xl">
+              <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                <h1 className="truncate font-heading text-base font-bold tracking-tight text-foreground sm:text-lg">
                   {client?.businessName || project.title}
                 </h1>
-                <p className="text-xs text-muted-foreground">
+                <span className="truncate text-[11px] text-muted-foreground">
                   {project.title}
                   {project.isRepeatCampaign ? ` · Campaign #${project.campaignNumber ?? 2}` : ""}
-                </p>
+                </span>
               </div>
+
+              <AnimatePresence>
+                {headerHover === "brand" && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 5, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 5, scale: 0.96 }}
+                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                    className="pointer-events-none absolute left-0 top-full z-50 mt-2 w-72 rounded-2xl border border-border/90 bg-surface/98 p-3 text-[11px] shadow-[0_18px_40px_-12px_rgba(21,18,31,0.28)] ring-1 ring-inset ring-white/60 backdrop-blur-2xl dark:border-[#EADFFF]/18 dark:bg-[#171324]/98 dark:ring-white/10"
+                  >
+                    <div className="flex items-center justify-between border-b border-border/60 pb-1.5">
+                      <span className="font-heading font-bold text-foreground">
+                        {client?.businessName || project.title}
+                      </span>
+                      <Badge variant="indigo" className="px-2 py-0 text-[9.5px]">
+                        {project.priority}
+                      </Badge>
+                    </div>
+                    <div className="mt-2 space-y-1 text-muted-foreground">
+                      {client?.contactPerson && (
+                        <p className="flex justify-between gap-2">
+                          <span>Client Contact</span>
+                          <strong className="font-medium text-foreground">{client.contactPerson}</strong>
+                        </p>
+                      )}
+                      {project.departments.length > 0 && (
+                        <p className="flex justify-between gap-2">
+                          <span>Track</span>
+                          <strong className="truncate font-medium text-foreground">
+                            {project.departments.map((d) => getPreferredTrackLabel(d.departmentKey)).join(", ")}
+                          </strong>
+                        </p>
+                      )}
+                      {project.responsibleArtDirector?.fullName && (
+                        <p className="flex justify-between gap-2">
+                          <span>Art Director</span>
+                          <strong className="font-medium text-foreground">
+                            {project.responsibleArtDirector.fullName}
+                          </strong>
+                        </p>
+                      )}
+                      <p className="flex justify-between gap-2">
+                        <span>Updated</span>
+                        <span className="text-foreground">{formatRelativeTime(project.lastActivityAt)}</span>
+                      </p>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               {isAD && isDraft && (
-                <Button size="sm" disabled={busy} onClick={() => void saveBrandDetails(true)}>
+                <Button size="sm" disabled={busy} onClick={() => void saveBrandDetails(true)} className="h-7 px-2.5 text-[11px]">
                   Publish Project
                 </Button>
               )}
@@ -854,10 +1079,10 @@ export function ProjectWorkspaceClient({
                   variant="outline"
                   disabled={busy}
                   onClick={() => setDeleteDialogOpen(true)}
-                  className="hover:border-rose-400/50 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
+                  className="h-7 px-2.5 text-[11px] hover:border-rose-400/50 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
                   title="Delete Project"
                 >
-                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                  <Trash2 className="mr-1 h-3 w-3" />
                   Delete
                 </Button>
               )}
@@ -866,67 +1091,175 @@ export function ProjectWorkspaceClient({
                 project.status === "available" &&
                 !project.ownerId &&
                 !project.ownerNameFallback && (
-                  <Button size="sm" disabled={busy} onClick={() => void handleClaimProject()}>
-                    <UserCheck className="mr-1.5 h-4 w-4" />
+                  <Button size="sm" disabled={busy} onClick={() => void handleClaimProject()} className="h-7 px-2.5 text-[11px]">
+                    <UserCheck className="mr-1 h-3.5 w-3.5" />
                     Take Responsibility
                   </Button>
                 )}
               {(effectiveWorkerId || effectiveWorkerName || (!isDraft && project.status !== "available")) && (
                 <div
-                  className={cn(
-                    "inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold shadow-2xs backdrop-blur-md",
-                    isWorkedByMe
-                      ? "border-[#95C91A]/55 bg-[#D5FA73]/25 text-foreground dark:border-[#D5FA73]/45 dark:bg-[#D5FA73]/15 dark:text-[#D5FA73]"
-                      : "border-[#592CE5]/30 bg-surface/80 text-foreground dark:border-[#EADFFF]/20 dark:bg-[#15121F]/80"
-                  )}
+                  className="relative"
+                  onMouseEnter={() => setHeaderHover("owner")}
+                  onMouseLeave={() => setHeaderHover((p) => (p === "owner" ? null : p))}
                 >
-                  <Avatar
-                    name={effectiveWorkerName || claimedDisplayLabel}
-                    src={effectiveWorker?.avatarUrl}
-                    size="sm"
-                    className="h-5 w-5 text-[9px]"
-                  />
-                  <span>{claimedDisplayLabel}</span>
+                  <div
+                    className={cn(
+                      "inline-flex cursor-default items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold shadow-2xs backdrop-blur-md",
+                      isWorkedByMe
+                        ? "border-[#95C91A]/55 bg-[#D5FA73]/25 text-foreground dark:border-[#D5FA73]/45 dark:bg-[#D5FA73]/15 dark:text-[#D5FA73]"
+                        : "border-[#592CE5]/30 bg-surface/80 text-foreground dark:border-[#EADFFF]/20 dark:bg-[#15121F]/80"
+                    )}
+                  >
+                    <Avatar
+                      name={effectiveWorkerName || claimedDisplayLabel}
+                      src={effectiveWorker?.avatarUrl}
+                      size="sm"
+                      className="h-4 w-4 text-[8px]"
+                    />
+                    <span>{claimedDisplayLabel}</span>
+                  </div>
+                  <AnimatePresence>
+                    {headerHover === "owner" && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 5, scale: 0.96 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 5, scale: 0.96 }}
+                        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                        className="pointer-events-none absolute right-0 top-full z-50 mt-2 w-60 rounded-2xl border border-border/90 bg-surface/98 p-3 text-[11px] shadow-[0_18px_40px_-12px_rgba(21,18,31,0.28)] ring-1 ring-inset ring-white/60 backdrop-blur-2xl dark:border-[#EADFFF]/18 dark:bg-[#171324]/98 dark:ring-white/10"
+                      >
+                        <p className="border-b border-border/60 pb-1.5 font-heading font-bold text-foreground">
+                          Project Ownership
+                        </p>
+                        <div className="mt-2 space-y-1 text-muted-foreground">
+                          <p className="flex justify-between gap-2">
+                            <span>Responsible</span>
+                            <strong className="font-medium text-foreground">
+                              {effectiveWorkerName || "Unassigned"}
+                            </strong>
+                          </p>
+                          {project.claimedAt && (
+                            <p className="flex justify-between gap-2">
+                              <span>Claimed At</span>
+                              <span className="text-foreground">{formatDateTime(project.claimedAt)}</span>
+                            </p>
+                          )}
+                          {project.responsibleArtDirector?.fullName && (
+                            <p className="flex justify-between gap-2">
+                              <span>Art Director</span>
+                              <strong className="font-medium text-foreground">
+                                {project.responsibleArtDirector.fullName}
+                              </strong>
+                            </p>
+                          )}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
               )}
               {deadlineMeta && (
                 <div
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold shadow-2xs backdrop-blur-md",
-                    deadlineMeta.tone === "danger"
-                      ? "border-rose-500/60 bg-rose-500/18 text-rose-700 dark:border-rose-400/55 dark:bg-rose-950/80 dark:text-rose-200"
-                      : deadlineMeta.tone === "amber"
-                      ? "border-amber-500/60 bg-amber-500/18 text-amber-800 dark:border-amber-400/55 dark:bg-amber-950/80 dark:text-amber-200"
-                      : deadlineMeta.tone === "lime"
-                      ? "border-[#95C91A]/50 bg-[#D5FA73]/25 text-[#15121F] dark:border-[#D5FA73]/40 dark:bg-[#15121F]/80 dark:text-[#D5FA73]"
-                      : "border-[#592CE5]/45 bg-[#EADFFF]/85 text-[#3E346F] dark:border-[#EADFFF]/30 dark:bg-[#3E346F]/70 dark:text-[#EADFFF]"
-                  )}
+                  className="relative"
+                  onMouseEnter={() => setHeaderHover("deadline")}
+                  onMouseLeave={() => setHeaderHover((p) => (p === "deadline" ? null : p))}
                 >
-                  {deadlineMeta.isUrgent && (
-                    <span
-                      className={cn(
-                        "h-1.5 w-1.5 shrink-0 rounded-full animate-pulse",
-                        deadlineMeta.tone === "danger" ? "bg-rose-500" : "bg-amber-500"
-                      )}
-                    />
-                  )}
-                  <CalendarClock className="h-3.5 w-3.5 shrink-0" />
-                  <span>{deadlineMeta.label}</span>
+                  <div
+                    className={cn(
+                      "inline-flex cursor-default items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold shadow-2xs backdrop-blur-md",
+                      deadlineMeta.tone === "danger"
+                        ? "border-rose-500/60 bg-rose-500/18 text-rose-700 dark:border-rose-400/55 dark:bg-rose-950/80 dark:text-rose-200"
+                        : deadlineMeta.tone === "amber"
+                        ? "border-amber-500/60 bg-amber-500/18 text-amber-800 dark:border-amber-400/55 dark:bg-amber-950/80 dark:text-amber-200"
+                        : deadlineMeta.tone === "lime"
+                        ? "border-[#95C91A]/50 bg-[#D5FA73]/25 text-[#15121F] dark:border-[#D5FA73]/40 dark:bg-[#15121F]/80 dark:text-[#D5FA73]"
+                        : "border-[#592CE5]/45 bg-[#EADFFF]/85 text-[#3E346F] dark:border-[#EADFFF]/30 dark:bg-[#3E346F]/70 dark:text-[#EADFFF]"
+                    )}
+                  >
+                    {deadlineMeta.isUrgent && (
+                      <span
+                        className={cn(
+                          "h-1.5 w-1.5 shrink-0 rounded-full animate-pulse",
+                          deadlineMeta.tone === "danger" ? "bg-rose-500" : "bg-amber-500"
+                        )}
+                      />
+                    )}
+                    <CalendarClock className="h-3 w-3 shrink-0" />
+                    <span>{deadlineMeta.label}</span>
+                  </div>
+                  <AnimatePresence>
+                    {headerHover === "deadline" && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 5, scale: 0.96 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 5, scale: 0.96 }}
+                        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                        className="pointer-events-none absolute right-0 top-full z-50 mt-2 w-56 rounded-2xl border border-border/90 bg-surface/98 p-3 text-[11px] shadow-[0_18px_40px_-12px_rgba(21,18,31,0.28)] ring-1 ring-inset ring-white/60 backdrop-blur-2xl dark:border-[#EADFFF]/18 dark:bg-[#171324]/98 dark:ring-white/10"
+                      >
+                        <p className="border-b border-border/60 pb-1.5 font-heading font-bold text-foreground">
+                          Project Deadline
+                        </p>
+                        <div className="mt-2 space-y-1 text-muted-foreground">
+                          <p className="flex justify-between gap-2">
+                            <span>Due Date</span>
+                            <strong className="font-medium text-foreground">{deadlineMeta.dateText}</strong>
+                          </p>
+                          <p className="flex justify-between gap-2">
+                            <span>Priority</span>
+                            <strong className="capitalize font-medium text-foreground">{project.priority}</strong>
+                          </p>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
               )}
-              <Badge
-                variant={
-                  isDraft
-                    ? "neutral"
-                    : isCompleted || project.status === "internally_approved"
-                    ? "lime"
-                    : isRevision
-                    ? "amber"
-                    : "indigo"
-                }
+              <div
+                className="relative"
+                onMouseEnter={() => setHeaderHover("status")}
+                onMouseLeave={() => setHeaderHover((p) => (p === "status" ? null : p))}
               >
-                {statusLabel}
-              </Badge>
+                <Badge
+                  variant={
+                    isDraft
+                      ? "neutral"
+                      : isCompleted || project.status === "internally_approved"
+                      ? "lime"
+                      : isRevision
+                      ? "amber"
+                      : "indigo"
+                  }
+                  className="cursor-default px-2.5 py-0.5 text-[11px]"
+                >
+                  {statusLabel}
+                </Badge>
+                <AnimatePresence>
+                  {headerHover === "status" && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 5, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 5, scale: 0.96 }}
+                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                      className="pointer-events-none absolute right-0 top-full z-50 mt-2 w-56 rounded-2xl border border-border/90 bg-surface/98 p-3 text-[11px] shadow-[0_18px_40px_-12px_rgba(21,18,31,0.28)] ring-1 ring-inset ring-white/60 backdrop-blur-2xl dark:border-[#EADFFF]/18 dark:bg-[#171324]/98 dark:ring-white/10"
+                    >
+                      <p className="border-b border-border/60 pb-1.5 font-heading font-bold text-foreground">
+                        {statusLabel} · {project.progress}%
+                      </p>
+                      <div className="mt-2 space-y-1 text-muted-foreground">
+                        <p className="flex justify-between gap-2">
+                          <span>Published</span>
+                          <span className="text-foreground">
+                            {project.publishedAt ? formatDateTime(project.publishedAt) : "Draft"}
+                          </span>
+                        </p>
+                        <p className="flex justify-between gap-2">
+                          <span>Last Updated</span>
+                          <span className="text-foreground">{formatDateTime(project.lastActivityAt)}</span>
+                        </p>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
             </div>
           </div>
 
@@ -934,9 +1267,9 @@ export function ProjectWorkspaceClient({
             <motion.div
               initial={{ opacity: 0, scale: 0.97 }}
               animate={{ opacity: 1, scale: 1 }}
-              className="flex items-center gap-2 rounded-2xl border border-[#D5FA73] bg-[#D5FA73]/25 px-4 py-2.5 text-xs font-semibold text-[#15121F] dark:text-[#D5FA73]"
+              className="flex items-center gap-2 rounded-xl border border-[#D5FA73] bg-[#D5FA73]/25 px-3 py-1.5 text-[11px] font-semibold text-[#15121F] dark:text-[#D5FA73]"
             >
-              <CheckCircle2 className="h-4 w-4" />
+              <CheckCircle2 className="h-3.5 w-3.5" />
               Ownership confirmed! Production Workspace and Submission controls are now unlocked for you.
             </motion.div>
           )}
@@ -954,127 +1287,245 @@ export function ProjectWorkspaceClient({
         </div>
       </motion.section>
 
-      <AnimatePresence mode="wait">
-        {activeTile === null ? (
-          /* ── THREE VERTICAL INTERACTIVE WORKSPACE TILES ── */
+      {/* Studio Canvas Board directly below the Project Hero Bar */}
+      <ProjectCanvasBoard
+        projectId={project.id}
+        projectTitle={client?.businessName || project.title}
+        canEdit={isAD || (currentUser.roleKey === "team_member" && project.publicationStatus === "published")}
+        currentUserName={currentUser.fullName}
+        brandAssets={client?.brandAssets ?? []}
+        referenceFiles={client?.referenceFiles ?? []}
+        productionAssets={detail.assets}
+        onSaveAsProductionPrompt={handleSaveAgentPromptAsProduction}
+      />
+
+      <div
+        onTouchStart={(e) => {
+          if (isOverlayActive) return;
+          const t = e.touches[0];
+          if (t) swipeTouchRef.current = { x: t.clientX, y: t.clientY };
+        }}
+        onTouchEnd={(e) => {
+          if (isOverlayActive || !swipeTouchRef.current) return;
+          const start = swipeTouchRef.current;
+          swipeTouchRef.current = null;
+          const t = e.changedTouches[0];
+          if (!t) return;
+          const dx = t.clientX - start.x;
+          const dy = t.clientY - start.y;
+          if (Math.abs(dx) >= 55 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+            triggerSlide(dx < 0 ? "next" : "prev");
+          }
+        }}
+        onPointerDown={(e) => {
+          if (isOverlayActive || e.pointerType !== "mouse") return;
+          const el = e.target as HTMLElement | null;
+          if (el?.closest("input, textarea, select, button, a, label, video, pre")) return;
+          swipePointerRef.current = { x: e.clientX, y: e.clientY, pointerType: e.pointerType };
+        }}
+        onPointerUp={(e) => {
+          if (isOverlayActive || !swipePointerRef.current) return;
+          const start = swipePointerRef.current;
+          swipePointerRef.current = null;
+          if (start.pointerType !== "mouse") return;
+          if (typeof window !== "undefined" && window.getSelection()?.toString()) return;
+          const dx = e.clientX - start.x;
+          const dy = e.clientY - start.y;
+          if (Math.abs(dx) >= 85 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+            triggerSlide(dx < 0 ? "next" : "prev");
+          }
+        }}
+        onWheel={(e) => {
+          if (isOverlayActive) return;
+          if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.6 || Math.abs(e.deltaX) < 12) {
+            return;
+          }
+          const el = e.target as HTMLElement | null;
+          if (el?.closest("input, textarea, pre, table")) return;
+          const now = Date.now();
+          if (now - swipeWheelRef.current.lastTs > 220) {
+            swipeWheelRef.current.accX = 0;
+          }
+          swipeWheelRef.current.lastTs = now;
+          swipeWheelRef.current.accX += e.deltaX;
+          if (Math.abs(swipeWheelRef.current.accX) >= 75) {
+            const dir = swipeWheelRef.current.accX > 0 ? "next" : "prev";
+            swipeWheelRef.current.accX = 0;
+            triggerSlide(dir);
+          }
+        }}
+      >
+        {/* ── FLOATING HORIZONTAL ACCORDION DECK (Main Project Dashboard: Active Expanded Card + Visible Before & After Spine Cards) ── */}
+        <LayoutGroup id="project-accordion-deck">
           <motion.div
-            key="ws-gallery"
-            variants={TILE_STAGGER_CONTAINER}
-            initial="hidden"
-            animate="show"
-            exit={{ opacity: 0, scale: 0.98 }}
-            className="mx-auto grid w-full max-w-5xl grid-cols-1 gap-6 sm:grid-cols-3"
+            key="ws-accordion-deck"
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.38, delay: 0.04, ease: [0.22, 1, 0.36, 1] }}
+            className="flex flex-col items-stretch gap-3.5 md:flex-row"
           >
-            {/* Tile 1: Brand Details */}
-            <motion.div variants={TILE_STAGGER_ITEM}>
-              <VerticalTile
-                layoutId="ws-tile-brand"
-                onClick={() => setTileParam("brand")}
-                accent="indigo"
-                backgroundImage="/images/tile-brand.jpg"
-                ariaLabel="Open Brand Details"
-                topRight={
-                  <Badge variant="neutral">
-                    {(client?.brandAssets.length ?? 0) + (client?.referenceFiles.length ?? 0)} Files
-                  </Badge>
-                }
-                visual={
-                  client?.logoUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={client.logoUrl}
-                      alt={client.businessName}
-                      className="h-20 w-20 rounded-2xl border border-border bg-surface/90 object-cover shadow-md"
-                    />
+            {WORKSPACE_SECTIONS.map((sec, idx) => {
+              const isExpanded = sec.key === activeTile;
+              const isBefore = idx < activeSectionIdx;
+              const spineBg =
+                sec.key === "brand"
+                  ? client?.logoUrl || "/images/tile-brand.jpg"
+                  : sec.key === "production"
+                  ? "/images/tile-production.jpg"
+                  : "/images/tile-review.jpg";
+              const spineMeta =
+                sec.key === "brand"
+                  ? `${(client?.brandAssets.length ?? 0) + (client?.referenceFiles.length ?? 0)} Files`
+                  : sec.key === "production"
+                  ? `${detail.assets.length + promptGroups.length} Items`
+                  : `${detail.deliverables.length} Sub`;
+
+              return (
+                <motion.div
+                  key={sec.key}
+                  layout
+                  transition={{ layout: accordionSpring, default: accordionSpring }}
+                  role={isExpanded ? undefined : "button"}
+                  tabIndex={isExpanded ? undefined : 0}
+                  aria-label={isExpanded ? undefined : `Open ${sec.title}`}
+                  onClick={isExpanded ? undefined : () => setTileParam(sec.key)}
+                  onKeyDown={
+                    isExpanded
+                      ? undefined
+                      : (e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setTileParam(sec.key);
+                          }
+                        }
+                  }
+                  whileHover={
+                    isExpanded || prefersReducedMotion
+                      ? undefined
+                      : { y: -6, scale: 1.02 }
+                  }
+                  whileTap={
+                    isExpanded || prefersReducedMotion ? undefined : { scale: 0.975 }
+                  }
+                  style={{ originY: 0.5 }}
+                  className={cn(
+                    "relative overflow-hidden backdrop-blur-2xl transition-[box-shadow,border-color] duration-300",
+                    isExpanded
+                      ? "min-w-0 flex-1 rounded-[28px] border border-[#592CE5]/30 bg-surface/96 p-6 text-xs shadow-[0_28px_68px_-18px_rgba(62,52,111,0.24),0_10px_28px_-10px_rgba(89,44,229,0.14)] ring-1 ring-inset ring-white/65 sm:p-7 dark:border-[#EADFFF]/18 dark:bg-[#171324]/96 dark:ring-white/10 dark:shadow-black/70"
+                      : cn(
+                          "group flex cursor-pointer items-center justify-between rounded-[26px] border bg-surface/92 px-4 py-3 shadow-[0_14px_36px_-12px_rgba(21,18,31,0.16)] ring-1 ring-inset ring-white/55 select-none hover:shadow-[0_26px_52px_-12px_rgba(89,44,229,0.34)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#592CE5] dark:bg-[#141020]/95 dark:ring-white/10 dark:shadow-black/65 md:w-[86px] lg:w-[96px] md:shrink-0 md:flex-col md:px-2 md:py-4 md:min-h-[460px]",
+                          sec.key === "review" && isCompleted
+                            ? "border-[#95C91A]/50 hover:border-[#D5FA73]/90"
+                            : sec.key === "review" && isRevision
+                            ? "border-amber-400/50 hover:border-amber-400/90"
+                            : "border-border/85 hover:border-[#592CE5]/60 dark:hover:border-[#EADFFF]/45"
+                        )
+                  )}
+                >
+                  {!isExpanded ? (
+                    <>
+                      {/* Top specular highlight */}
+                      <div
+                        aria-hidden
+                        className="pointer-events-none absolute inset-x-4 top-0 z-10 h-px bg-gradient-to-r from-transparent via-white/85 to-transparent dark:via-white/25"
+                      />
+                      {/* Edge glow indicator facing the active panel on hover */}
+                      <div
+                        aria-hidden
+                        className={cn(
+                          "pointer-events-none absolute inset-y-8 z-20 w-[2.5px] rounded-full bg-gradient-to-b from-transparent via-[#592CE5] to-transparent opacity-0 transition-opacity duration-300 group-hover:opacity-100 dark:via-[#D5FA73]",
+                          isBefore ? "right-0.5" : "left-0.5"
+                        )}
+                      />
+                      {/* Background Studio Artwork */}
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={spineBg}
+                        alt=""
+                        aria-hidden
+                        className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-52 transition-all duration-500 ease-out group-hover:scale-110 group-hover:opacity-78 dark:opacity-55 dark:group-hover:opacity-78"
+                      />
+                      <div
+                        aria-hidden
+                        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-surface/95 via-surface/55 to-surface/25 dark:from-[#100D19]/92 dark:via-[#151123]/55 dark:to-[#100D19]/25"
+                      />
+
+                      <motion.div
+                        key={`spine-${sec.key}`}
+                        initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.94 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        transition={{ duration: 0.28, delay: 0.05, ease: [0.22, 1, 0.36, 1] }}
+                        className="relative z-10 flex w-full flex-row items-center justify-between md:h-full md:flex-1 md:flex-col"
+                      >
+                        {/* Top Icon + Step Count */}
+                        <div className="flex items-center gap-2.5 md:flex-col md:gap-1.5">
+                          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/45 bg-surface/88 text-[#3E346F] shadow-xs backdrop-blur-md transition-all duration-300 group-hover:scale-110 group-hover:border-[#592CE5]/40 group-hover:text-[#592CE5] dark:border-white/15 dark:bg-[#15121F]/88 dark:text-[#EADFFF]">
+                            {sec.key === "brand" ? (
+                              <Briefcase className="h-4 w-4" />
+                            ) : sec.key === "production" ? (
+                              <Layers className="h-4 w-4" />
+                            ) : (
+                              <ShieldCheck className="h-4 w-4" />
+                            )}
+                          </div>
+                          <span className="rounded-full bg-surface/85 px-2 py-0.5 text-[10px] font-semibold text-foreground/85 shadow-2xs backdrop-blur-md dark:bg-[#15121F]/85">
+                            {spineMeta}
+                          </span>
+                        </div>
+
+                        {/* Vertical Spine Label Pill */}
+                        <div className="flex items-center justify-center md:flex-1 md:py-3">
+                          <span
+                            className={cn(
+                              "inline-flex items-center justify-center rounded-xl px-3 py-1.5 font-heading text-xs font-bold tracking-wide shadow-md backdrop-blur-md transition-all duration-300 group-hover:scale-105 group-hover:shadow-lg md:px-2 md:py-4 md:[writing-mode:vertical-rl] md:rotate-180",
+                              sec.key === "review" && isCompleted
+                                ? "bg-[#D5FA73] text-[#15121F]"
+                                : sec.key === "review" && isRevision
+                                ? "bg-amber-500 text-white"
+                                : "bg-[#3E346F]/92 text-white group-hover:bg-[#592CE5] dark:bg-[#592CE5]/90 dark:group-hover:bg-[#7C6EE6]"
+                            )}
+                          >
+                            {sec.shortTitle}
+                          </span>
+                        </div>
+
+                        {/* Direction-aware Arrow Cue */}
+                        <div className="flex h-7 w-7 items-center justify-center rounded-full border border-border/70 bg-surface/85 text-muted-foreground shadow-2xs backdrop-blur-md transition-all duration-300 group-hover:border-[#592CE5] group-hover:bg-[#592CE5] group-hover:text-white dark:bg-[#15121F]/85">
+                          <ArrowRight
+                            className={cn(
+                              "h-3.5 w-3.5 transition-transform duration-300",
+                              isBefore
+                                ? "rotate-180 group-hover:-translate-x-0.5"
+                                : "group-hover:translate-x-0.5"
+                            )}
+                          />
+                        </div>
+                      </motion.div>
+                    </>
                   ) : (
-                    <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-border bg-surface/85 text-foreground shadow-md backdrop-blur-md dark:bg-[#15121F]/75">
-                      <Briefcase className="h-8 w-8" />
-                    </div>
-                  )
-                }
-                footer={
-                  <div>
-                    <h2 className="font-heading text-base font-bold text-foreground">
-                      Brand &amp; Product Brief
-                    </h2>
-                    <p className="mt-0.5 text-xs text-muted-foreground truncate">
-                      {client?.businessName || project.title}
-                    </p>
-                  </div>
-                }
-              />
-            </motion.div>
-
-            {/* Tile 2: Production Workspace */}
-            <motion.div variants={TILE_STAGGER_ITEM}>
-              <VerticalTile
-                layoutId="ws-tile-production"
-                onClick={() => setTileParam("production")}
-                accent="indigo"
-                backgroundImage="/images/tile-production.jpg"
-                ariaLabel="Open Production Workspace"
-                topRight={
-                  <Badge variant="indigo">
-                    {detail.assets.length + promptGroups.length} Items
-                  </Badge>
-                }
-                visual={
-                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-[#592CE5]/40 bg-surface/85 text-[#592CE5] shadow-md backdrop-blur-md dark:bg-[#15121F]/75 dark:text-[#EADFFF]">
-                    <Layers className="h-8 w-8" />
-                  </div>
-                }
-                footer={
-                  <div>
-                    <h2 className="font-heading text-base font-bold text-foreground">
-                      Production Workspace
-                    </h2>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      Media, prompts &amp; links
-                    </p>
-                  </div>
-                }
-              />
-            </motion.div>
-
-            {/* Tile 3: Assignment, Review & Approval */}
-            <motion.div variants={TILE_STAGGER_ITEM}>
-              <VerticalTile
-                layoutId="ws-tile-review"
-                onClick={() => setTileParam("review")}
-                accent={isCompleted ? "lime" : isRevision ? "amber" : "indigo"}
-                backgroundImage="/images/tile-review.jpg"
-                ariaLabel="Open Assignment, Review & Approval"
-                topRight={
-                  <Badge variant={detail.deliverables.length > 0 ? "indigo" : "neutral"}>
-                    {detail.deliverables.length} Submissions
-                  </Badge>
-                }
-                visual={
-                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-[#D5FA73]/60 bg-surface/85 text-[#15121F] shadow-md backdrop-blur-md dark:bg-[#15121F]/75 dark:text-[#D5FA73]">
-                    <ShieldCheck className="h-8 w-8" />
-                  </div>
-                }
-                footer={
-                  <div>
-                    <h2 className="font-heading text-base font-bold text-foreground">
-                      Assignment, Review &amp; Approval
-                    </h2>
-                    <p className="mt-0.5 text-xs text-muted-foreground truncate">
-                      {claimedDisplayLabel}
-                    </p>
-                  </div>
-                }
-              />
-            </motion.div>
-          </motion.div>
-        ) : activeTile === "brand" ? (
-          /* ── EXPANDED 2: BRAND DETAILS & PRODUCT REQUIREMENTS (SIDE BY SIDE) ── */
-          <motion.div
-            key="ws-brand"
-            layoutId="ws-tile-brand"
-            transition={LIVING_SPRING}
-            className="rounded-[28px] border border-border/85 bg-surface/92 p-6 shadow-xl ring-1 ring-inset ring-white/45 backdrop-blur-xl sm:p-8 space-y-6 text-xs dark:bg-[#171324]/92 dark:ring-white/8"
-          >
+                    <>
+                      {/* Luminous Studio Sheen Sweep on Activation */}
+                      <motion.div
+                        key={`sheen-${sec.key}`}
+                        aria-hidden
+                        initial={prefersReducedMotion ? false : { scaleX: 0, opacity: 0 }}
+                        animate={{ scaleX: 1, opacity: 1 }}
+                        transition={{ duration: 0.48, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
+                        className="pointer-events-none absolute inset-x-10 top-0 z-20 h-[2px] origin-center rounded-full bg-gradient-to-r from-transparent via-[#592CE5]/65 to-transparent dark:via-[#EADFFF]/45"
+                      />
+                      <motion.div
+                        key={`body-${sec.key}`}
+                        layout="position"
+                        initial={
+                          prefersReducedMotion
+                            ? false
+                            : { opacity: 0, x: slideDir * 30, y: 6, scale: 0.99 }
+                        }
+                        animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
+                        transition={{ duration: 0.34, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
+                      >
+                      {sec.key === "brand" ? (
+                        <div className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-4">
               <div>
                 <h2 className="font-heading text-xl font-bold text-foreground">
@@ -1124,13 +1575,20 @@ export function ProjectWorkspaceClient({
                     </p>
                     <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/80 bg-surface/75 p-3">
                       <div className="flex items-center gap-3">
-                        {brandForm.logoUrl ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={brandForm.logoUrl}
-                            alt={brandForm.businessName || "Client Profile"}
-                            className="h-12 w-12 rounded-2xl border border-border object-cover"
-                          />
+                        {brandLogoPreviewUrl || brandForm.logoUrl ? (
+                          <div className="relative h-12 w-12 shrink-0">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={brandLogoPreviewUrl || brandForm.logoUrl || ""}
+                              alt={brandForm.businessName || "Client Profile"}
+                              className="h-12 w-12 rounded-2xl border border-border object-cover"
+                            />
+                            {uploadingBrandLogo && (
+                              <div className="absolute inset-0 flex items-center justify-center rounded-2xl bg-black/45">
+                                <Loader2 className="h-4 w-4 animate-spin text-white" />
+                              </div>
+                            )}
+                          </div>
                         ) : (
                           <Avatar name={brandForm.businessName || project.title} size="md" />
                         )}
@@ -1266,7 +1724,12 @@ export function ProjectWorkspaceClient({
             ) : (
               <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
                 {/* Left Side: Brand Details */}
-                <div className="space-y-4 rounded-2xl border border-border bg-muted/20 p-5">
+                <motion.div
+                  initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.34, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+                  className="space-y-4 rounded-2xl border border-border bg-muted/20 p-5"
+                >
                   <div className="flex items-center justify-between border-b border-border/60 pb-2.5">
                     <h3 className="font-heading text-sm font-bold text-foreground">
                       Brand Details
@@ -1361,10 +1824,15 @@ export function ProjectWorkspaceClient({
                       </div>
                     </div>
                   )}
-                </div>
+                </motion.div>
 
                 {/* Right Side: Product Requirements */}
-                <div className="space-y-4 rounded-2xl border border-border bg-muted/20 p-5">
+                <motion.div
+                  initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.34, delay: 0.14, ease: [0.22, 1, 0.36, 1] }}
+                  className="space-y-4 rounded-2xl border border-border bg-muted/20 p-5"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
                     <h3 className="font-heading text-sm font-bold text-foreground">
                       Product Requirements
@@ -1443,18 +1911,12 @@ export function ProjectWorkspaceClient({
                       </div>
                     </div>
                   )}
-                </div>
+                </motion.div>
               </div>
             )}
-          </motion.div>
-        ) : activeTile === "production" ? (
-          /* ── EXPANDED 3: PRODUCTION WORKSPACE ── */
-          <motion.div
-            key="ws-production"
-            layoutId="ws-tile-production"
-            transition={LIVING_SPRING}
-            className="space-y-6 rounded-[28px] border border-border/85 bg-surface/92 p-6 shadow-xl ring-1 ring-inset ring-white/45 backdrop-blur-xl sm:p-8 dark:bg-[#171324]/92 dark:ring-white/8"
-          >
+                    </div>
+                  ) : sec.key === "production" ? (
+                    <div className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-4">
               <div>
                 <h2 className="font-heading text-xl font-bold text-foreground">
@@ -1490,7 +1952,7 @@ export function ProjectWorkspaceClient({
               variants={TILE_STAGGER_CONTAINER}
               initial="hidden"
               animate="show"
-              className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+              className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4"
             >
               {/* Saved Prompt Vertical Tiles (One tile per separate prompt, titled Version 1 on initial save) */}
               {promptGroups.map((group) => {
@@ -1498,7 +1960,7 @@ export function ProjectWorkspaceClient({
                 const fileUrl = pr.outputUrl;
                 const fileName =
                   typeof pr.settings?.fileName === "string" ? pr.settings.fileName : null;
-                const hasImageBg = Boolean(fileUrl && isImageUrl(fileUrl));
+                const hasImageBg = Boolean(fileUrl && isImageMediaUrl(fileUrl));
                 return (
                   <motion.div key={`prompt-group-${group.key}`} variants={TILE_STAGGER_ITEM}>
                     <VerticalTile
@@ -1511,84 +1973,57 @@ export function ProjectWorkspaceClient({
                       backgroundImage={hasImageBg ? fileUrl : "/images/tile-production.jpg"}
                       ariaLabel={`Open prompt ${group.title} Version ${pr.version}`}
                       topLeft={
-                        <span className="inline-flex max-w-[125px] items-center gap-1.5 rounded-full border border-[#592CE5]/30 bg-surface/85 px-2.5 py-1 text-[11px] font-semibold text-[#592CE5] shadow-2xs backdrop-blur-md dark:border-[#EADFFF]/20 dark:bg-[#15121F]/80 dark:text-[#EADFFF]">
-                          <Sparkles className="h-3 w-3 shrink-0" />
+                        <span className="inline-flex max-w-[115px] items-center gap-1 rounded-full bg-surface/80 px-2 py-0.5 text-[10px] font-semibold text-[#592CE5] backdrop-blur-md dark:bg-[#15121F]/75 dark:text-[#EADFFF]">
+                          <Sparkles className="h-2.5 w-2.5 shrink-0" />
                           <span className="truncate">{pr.aiTool}</span>
                         </span>
                       }
                       topRight={
-                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#3E346F]/25 bg-[#3E346F] px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs dark:border-[#D5FA73]/30 dark:bg-[#592CE5]">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#3E346F]/90 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-md dark:bg-[#592CE5]/90">
                           <span className="h-1.5 w-1.5 rounded-full bg-[#D5FA73]" />
                           Version {pr.version}
                         </span>
                       }
                       visual={
-                        <div className="flex w-full flex-col gap-2.5 rounded-2xl border border-border/80 bg-surface/85 p-3.5 text-left shadow-sm backdrop-blur-xl dark:border-white/10 dark:bg-[#15121F]/80">
-                          {/* Model row */}
-                          <div className="flex items-center justify-between gap-2 border-b border-border/50 pb-2 text-[11px]">
-                            <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                              Model
-                            </span>
-                            <span className="truncate font-medium text-foreground">
+                        hasImageBg ? (
+                          <div className="h-full w-full" aria-hidden />
+                        ) : (
+                          <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#592CE5]/30 bg-surface/75 text-[#592CE5] shadow-sm backdrop-blur-md transition-transform duration-300 group-hover:scale-105 dark:bg-[#15121F]/65 dark:text-[#EADFFF]">
+                            {fileUrl && isVideoUrl(fileUrl) ? (
+                              <Film className="h-6 w-6 text-[#D5FA73]" />
+                            ) : fileUrl ? (
+                              <FileText className="h-6 w-6" />
+                            ) : (
+                              <Sparkles className="h-6 w-6" />
+                            )}
+                          </div>
+                        )
+                      }
+                      footer={
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-1.5 text-[10px] text-muted-foreground">
+                            <span className="truncate font-medium text-foreground/80">
                               {pr.model || "Default"}
                             </span>
-                          </div>
-
-                          {/* Prompt snippet */}
-                          <p className="line-clamp-3 font-mono text-[11px] leading-relaxed text-foreground/90">
-                            {pr.promptText}
-                          </p>
-
-                          {/* Attached File preview pill */}
-                          <div className="flex items-center gap-2 rounded-xl border border-border/70 bg-muted/45 px-2.5 py-1.5">
-                            {fileUrl ? (
-                              <>
-                                {isImageUrl(fileUrl) ? (
-                                  // eslint-disable-next-line @next/next/no-img-element
-                                  <img
-                                    src={fileUrl}
-                                    alt={group.title}
-                                    className="h-6 w-6 shrink-0 rounded-md object-cover"
-                                  />
-                                ) : isVideoUrl(fileUrl) ? (
-                                  <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#15121F] text-[#D5FA73]">
-                                    <Film className="h-3.5 w-3.5" />
-                                  </div>
-                                ) : (
-                                  <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-surface text-foreground">
-                                    <FileText className="h-3.5 w-3.5" />
-                                  </div>
-                                )}
-                                <span className="truncate text-[11px] font-medium text-foreground">
-                                  {fileName || "Attached file"}
-                                </span>
-                              </>
-                            ) : (
-                              <span className="text-[10px] text-muted-foreground">
-                                No file attached
+                            {fileUrl && (
+                              <span className="truncate max-w-[95px]">
+                                · {fileName || "File"}
                               </span>
                             )}
                           </div>
-                        </div>
-                      }
-                      footer={
-                        <div className="space-y-1">
-                          <h3 className="font-heading text-base font-bold text-foreground line-clamp-1">
-                            {group.title}
-                          </h3>
-                          <div className="flex items-center justify-between gap-2 text-[11px]">
-                            <span className="font-semibold text-[#592CE5] dark:text-[#D5FA73]">
-                              Version {pr.version}
-                              {group.versions.length > 1
-                                ? ` · ${group.versions.length} versions`
-                                : ""}
+                          <div className="flex items-baseline justify-between gap-2">
+                            <h3 className="font-heading text-base font-bold tracking-tight text-foreground line-clamp-1">
+                              {group.title}
+                            </h3>
+                            <span className="shrink-0 text-[10px] font-semibold text-[#592CE5] dark:text-[#D5FA73]">
+                              v{pr.version}
                             </span>
-                            <span className="truncate text-[10px] text-muted-foreground">
-                              {pr.createdBy
-                                ? profileMap.get(pr.createdBy)?.fullName ?? "Member"
-                                : "Member"}{" "}
-                              · {formatRelativeTime(pr.createdAt)}
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                            <span className="truncate font-mono text-[11px]">
+                              {pr.promptText}
                             </span>
+                            <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-foreground" />
                           </div>
                         </div>
                       }
@@ -1600,7 +2035,7 @@ export function ProjectWorkspaceClient({
               {/* Saved Media & Link Vertical Tiles */}
               {detail.assets.map((asset) => {
                 const url = asset.fileUrl || asset.externalUrl;
-                const img = isImageUrl(url, asset.mimeType);
+                const img = isImageMediaUrl(url, asset.mimeType);
                 const vid = isVideoUrl(url, asset.mimeType);
                 const uploader = asset.uploadedBy
                   ? profileMap.get(asset.uploadedBy)?.fullName ?? "Member"
@@ -1612,44 +2047,41 @@ export function ProjectWorkspaceClient({
                       layoutId={`media-asset-${asset.id}`}
                       onClick={() => setOverlayParam({ asset: asset.id })}
                       accent="neutral"
+                      backgroundImage={img && url ? url : "/images/tile-production.jpg"}
                       ariaLabel={`Preview ${asset.title}`}
-                      topRight={<Badge variant="neutral">{asset.category}</Badge>}
+                      topRight={
+                        <Badge variant="neutral" className="backdrop-blur-md">
+                          {asset.category}
+                        </Badge>
+                      }
                       visual={
                         img && url ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={url}
-                            alt={asset.title}
-                            className="h-28 w-full rounded-2xl border border-border object-cover shadow-xs"
-                          />
+                          <div className="h-full w-full" aria-hidden />
                         ) : vid && url ? (
-                          <div className="relative flex h-28 w-full flex-col items-center justify-center rounded-2xl border border-border bg-[#15121F] text-white">
-                            <Film className="h-9 w-9 text-[#D5FA73]" />
-                            <span className="mt-1 text-[11px] text-white/80">Play Video</span>
+                          <div className="flex h-14 w-14 flex-col items-center justify-center rounded-2xl border border-white/15 bg-[#15121F]/80 text-[#D5FA73] backdrop-blur-md transition-transform duration-300 group-hover:scale-105">
+                            <Film className="h-6 w-6" />
                           </div>
                         ) : (
-                          <div className="flex h-20 w-20 items-center justify-center rounded-3xl border border-border bg-muted/60 text-foreground">
+                          <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-border/70 bg-surface/75 text-foreground backdrop-blur-md transition-transform duration-300 group-hover:scale-105 dark:bg-[#15121F]/65">
                             {asset.externalUrl ? (
-                              <Link2 className="h-9 w-9" />
+                              <Link2 className="h-6 w-6" />
                             ) : (
-                              <FileText className="h-9 w-9" />
+                              <FileText className="h-6 w-6" />
                             )}
                           </div>
                         )
                       }
                       footer={
                         <div className="space-y-1">
-                          <h3 className="font-heading text-sm font-semibold text-foreground line-clamp-1">
+                          <h3 className="font-heading text-base font-bold tracking-tight text-foreground line-clamp-1">
                             {asset.title}
                           </h3>
-                          {asset.toolName && (
-                            <p className="text-[11px] text-muted-foreground line-clamp-1">
-                              {asset.toolName}
-                            </p>
-                          )}
-                          <div className="flex items-center justify-between text-[10px] text-muted-foreground/80">
-                            <span>{uploader}</span>
-                            <span>{formatRelativeTime(asset.createdAt)}</span>
+                          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                            <span className="truncate">
+                              {asset.toolName ? `${asset.toolName} · ` : ""}
+                              {uploader} · {formatRelativeTime(asset.createdAt)}
+                            </span>
+                            <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-foreground" />
                           </div>
                         </div>
                       }
@@ -1666,27 +2098,21 @@ export function ProjectWorkspaceClient({
                   : "No production assets or prompts have been uploaded yet."}
               </div>
             )}
-          </motion.div>
-        ) : (
-          /* ── EXPANDED 4: SIMPLE REVIEW SUBMISSIONS & TEAM CHAT ── */
-          <motion.div
-            key="ws-review"
-            layoutId="ws-tile-review"
-            transition={LIVING_SPRING}
-            className="space-y-6 rounded-[28px] border border-border/85 bg-surface/92 p-6 shadow-xl ring-1 ring-inset ring-white/45 backdrop-blur-xl sm:p-8 text-xs dark:bg-[#171324]/92 dark:ring-white/8"
-          >
+                    </div>
+                  ) : (
+                    <div className="space-y-6">
             {/* Compact Header */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-4">
               <div>
                 <h2 className="font-heading text-xl font-bold text-foreground">
-                  Review &amp; Chat
+                  Review &amp; Approval
                 </h2>
                 <p className="text-muted-foreground">
                   {isAD
-                    ? "Inspect team submissions and chat directly with the project owner."
+                    ? "Inspect team submissions, add review comments, approve, or revoke."
                     : isOwner || isCollab
-                    ? "Submit your work for review and chat directly with the Art Director."
-                    : "View project submissions and review conversation."}
+                    ? "Submit your deliverable tiles for Art Director review."
+                    : "View project deliverable submissions and review statuses."}
                 </p>
               </div>
 
@@ -1765,243 +2191,206 @@ export function ProjectWorkspaceClient({
               </div>
             )}
 
-            {/* Clean Two-Column Review Workspace: Submissions (Left) + Live Chatbox (Right) */}
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              {/* Left: Team Member Submissions */}
-              <div className="space-y-5 lg:col-span-7">
-                {/* Team Member Submit Form (only shown to Team Member owner/collaborator, never cluttering AD view) */}
-                {!isAD && (isOwner || isCollab) && !isDraft && !isCompleted && (
-                  <div className="space-y-3 rounded-2xl border border-border bg-muted/25 p-4">
-                    <p className="font-semibold text-foreground">
-                      {isRevision
-                        ? "Resubmit Updated Deliverable"
-                        : "Save Draft or Submit Deliverable for Review"}
-                    </p>
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      {detail.deliverables.length > 0 && (
-                        <Select
-                          value={targetDeliverableId}
-                          onChange={(e) => {
-                            setTargetDeliverableId(e.target.value);
-                            const match = detail.deliverables.find((d) => d.id === e.target.value);
-                            if (match) setDelivTitle(match.title);
-                          }}
-                        >
-                          <option value="">Create New Deliverable</option>
-                          {detail.deliverables.map((d) => (
-                            <option key={d.id} value={d.id}>
-                              New Version of: {d.title}
-                            </option>
-                          ))}
-                        </Select>
-                      )}
-                      <Input
-                        value={delivTitle}
-                        onChange={(e) => setDelivTitle(e.target.value)}
-                        placeholder="Deliverable title *"
-                      />
-                      <Input
-                        value={delivExternalUrl}
-                        onChange={(e) => setDelivExternalUrl(e.target.value)}
-                        placeholder="External URL (deployment, Drive, Figma...)"
-                      />
-                      <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-surface px-3 py-2 hover:border-[#592CE5]/50">
-                        <Upload className="h-3.5 w-3.5" />
-                        <span className="truncate">
-                          {uploadingFile
-                            ? "Uploading..."
-                            : delivFileUrl
-                            ? "Deliverable File Attached"
-                            : "Upload Deliverable File"}
-                        </span>
-                        <input
-                          type="file"
-                          className="hidden"
-                          disabled={uploadingFile}
-                          onChange={(e) => void handleFileSelect(e.target.files, "deliverable")}
-                        />
-                      </label>
-                    </div>
-                    <Textarea
-                      rows={2}
-                      value={delivNotes}
-                      onChange={(e) => setDelivNotes(e.target.value)}
-                      placeholder="Summary of changes or submission notes..."
-                    />
-                    <div className="flex flex-wrap justify-end gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={busy || uploadingFile}
-                        onClick={() => void handleDeliverableAction(true)}
-                      >
-                        Save Draft
-                      </Button>
-                      <Button
-                        type="button"
-                        disabled={busy || uploadingFile}
-                        onClick={() => void handleDeliverableAction(false)}
-                      >
-                        <Send className="mr-1.5 h-3.5 w-3.5" />
-                        {isRevision ? "Resubmit Work" : "Submit for Review"}
-                      </Button>
-                    </div>
-                  </div>
-                )}
+            {/* Deliverable Submissions Tile Grid (Full-Width) */}
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <p className="font-heading text-sm font-semibold text-foreground">
+                  Submitted Deliverables
+                </p>
+                <Badge variant="neutral">{detail.deliverables.length}</Badge>
+              </div>
 
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <p className="font-heading text-sm font-semibold text-foreground">
-                      Submitted Deliverables
-                    </p>
-                    <Badge variant="neutral">{detail.deliverables.length}</Badge>
-                  </div>
-
-                  {detail.deliverables.length === 0 ? (
+              {(() => {
+                const showSubmitTile =
+                  !isAD && (isOwner || isCollab) && !isDraft && !isCompleted;
+                if (detail.deliverables.length === 0 && !showSubmitTile) {
+                  return (
                     <div className="rounded-2xl border border-dashed border-border bg-muted/20 p-10 text-center text-muted-foreground">
                       No submissions received from the team member yet.
                     </div>
-                  ) : (
-                    <motion.div
-                      variants={TILE_STAGGER_CONTAINER}
-                      initial="hidden"
-                      animate="show"
-                      className="grid grid-cols-1 gap-4 sm:grid-cols-2"
-                    >
-                      {detail.deliverables.map((d) => {
-                        const latestVer = d.versions[d.versions.length - 1];
-                        const dApproved = d.status === "internally_approved";
-                        const dRev = d.status === "revision_required";
-                        return (
-                          <motion.div key={d.id} variants={TILE_STAGGER_ITEM}>
-                            <VerticalTile
-                              layoutId={`review-tile-${d.id}`}
-                              onClick={() => setOverlayParam({ submission: d.id })}
-                              accent={dApproved ? "lime" : dRev ? "amber" : "indigo"}
-                              backgroundImage={
-                                latestVer?.fileUrl && isImageUrl(latestVer.fileUrl)
-                                  ? latestVer.fileUrl
-                                  : "/images/tile-review.jpg"
-                              }
-                              ariaLabel={`Review ${d.title}`}
-                              topRight={
-                                <Badge variant={dApproved ? "lime" : dRev ? "amber" : "indigo"}>
-                                  {d.status.replace(/_/g, " ")}
-                                </Badge>
-                              }
-                              visual={
+                  );
+                }
+                return (
+                  <motion.div
+                    variants={TILE_STAGGER_CONTAINER}
+                    initial="hidden"
+                    animate="show"
+                    className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4"
+                  >
+                    {showSubmitTile && (
+                      <motion.div variants={TILE_STAGGER_ITEM}>
+                        <VerticalTile
+                          onClick={() => openSubmitTileModal()}
+                          accent={isRevision ? "amber" : "indigo"}
+                          backgroundImage={
+                            isRevision ? "/images/tile-tunnel.jpg" : "/images/tile-review.jpg"
+                          }
+                          ariaLabel={isRevision ? "Resubmit Work" : "Submit Deliverable"}
+                          className={cn(
+                            "border-dashed",
+                            isRevision
+                              ? "border-amber-400/60 bg-amber-500/5"
+                              : "border-[#592CE5]/45 bg-[#592CE5]/5 dark:bg-[#3E346F]/20"
+                          )}
+                          topRight={
+                            <Badge variant={isRevision ? "amber" : "indigo"} className="backdrop-blur-md">
+                              {isRevision ? "Revoked · Resubmit" : "Submit"}
+                            </Badge>
+                          }
+                          visual={
+                            <div
+                              className={cn(
+                                "flex h-14 w-14 items-center justify-center rounded-2xl border bg-surface/75 shadow-sm backdrop-blur-md transition-transform duration-300 group-hover:scale-105 dark:bg-[#15121F]/65",
+                                isRevision
+                                  ? "border-amber-400/55 text-amber-600 dark:text-amber-300"
+                                  : "border-[#592CE5]/40 text-[#592CE5] dark:text-[#EADFFF]"
+                              )}
+                            >
+                              {isRevision ? (
+                                <RotateCcw className="h-6 w-6" />
+                              ) : (
+                                <Plus className="h-6 w-6" />
+                              )}
+                            </div>
+                          }
+                          footer={
+                            <div className="space-y-1">
+                              <h3 className="font-heading text-base font-bold tracking-tight text-foreground">
+                                {isRevision ? "Resubmit Work" : "Submit Deliverable"}
+                              </h3>
+                              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                                <span className="truncate">
+                                  {isRevision
+                                    ? "Upload updated version"
+                                    : "Save draft or submit"}
+                                </span>
+                                <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-foreground" />
+                              </div>
+                            </div>
+                          }
+                        />
+                      </motion.div>
+                    )}
+
+                    {detail.deliverables.map((d) => {
+                      const latestVer = d.versions[d.versions.length - 1];
+                      const dApproved =
+                        d.status === "internally_approved" || d.status === "client_approved";
+                      const dRev = d.status === "revision_required";
+                      const dHasImg = Boolean(
+                        latestVer?.fileUrl && isImageMediaUrl(latestVer.fileUrl)
+                      );
+                      const dHasVid = Boolean(
+                        latestVer?.fileUrl && isVideoUrl(latestVer.fileUrl)
+                      );
+                      return (
+                        <motion.div key={d.id} variants={TILE_STAGGER_ITEM}>
+                          <VerticalTile
+                            layoutId={`review-tile-${d.id}`}
+                            onClick={() => {
+                              setSelectedDelivVersionId(null);
+                              setOverlayParam({ submission: d.id });
+                            }}
+                            accent={dApproved ? "lime" : dRev ? "amber" : "indigo"}
+                            backgroundImage={
+                              dHasImg && latestVer?.fileUrl
+                                ? latestVer.fileUrl
+                                : "/images/tile-review.jpg"
+                            }
+                            ariaLabel={`Review ${d.title}`}
+                            topRight={
+                              <Badge variant={dApproved ? "lime" : dRev ? "amber" : "indigo"} className="backdrop-blur-md">
+                                {dRev ? "Revoked" : d.status.replace(/_/g, " ")}
+                              </Badge>
+                            }
+                            visual={
+                              dHasImg ? (
+                                <div className="h-full w-full" aria-hidden />
+                              ) : (
                                 <div
                                   className={cn(
-                                    "flex h-16 w-16 items-center justify-center rounded-2xl border bg-surface/85 shadow-md backdrop-blur-md dark:bg-[#15121F]/75",
-                                    dApproved
-                                      ? "border-[#D5FA73]/60 text-[#15121F] dark:text-[#D5FA73]"
+                                    "flex h-14 w-14 items-center justify-center rounded-2xl border bg-surface/75 shadow-sm backdrop-blur-md transition-transform duration-300 group-hover:scale-105 dark:bg-[#15121F]/65",
+                                    dHasVid
+                                      ? "border-white/20 bg-[#15121F]/80 text-[#D5FA73]"
+                                      : dApproved
+                                      ? "border-[#D5FA73]/55 text-[#15121F] dark:text-[#D5FA73]"
                                       : dRev
                                       ? "border-amber-400/50 text-amber-600 dark:text-amber-300"
                                       : "border-[#592CE5]/35 text-[#592CE5] dark:text-[#EADFFF]"
                                   )}
                                 >
-                                  {dApproved ? (
-                                    <CheckCircle2 className="h-8 w-8" />
+                                  {dHasVid ? (
+                                    <Film className="h-6 w-6" />
+                                  ) : dApproved ? (
+                                    <CheckCircle2 className="h-6 w-6" />
                                   ) : dRev ? (
-                                    <RotateCcw className="h-8 w-8" />
+                                    <RotateCcw className="h-6 w-6" />
                                   ) : (
-                                    <Send className="h-8 w-8" />
+                                    <Send className="h-6 w-6" />
                                   )}
                                 </div>
-                              }
-                              footer={
-                                <div className="space-y-1">
-                                  <h3 className="font-heading text-sm font-semibold text-foreground line-clamp-2">
-                                    {d.title}
-                                  </h3>
-                                  <p className="text-[11px] text-muted-foreground">
+                              )
+                            }
+                            footer={
+                              <div className="space-y-1">
+                                <h3 className="font-heading text-base font-bold tracking-tight text-foreground line-clamp-1">
+                                  {d.title}
+                                </h3>
+                                <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                                  <span className="truncate">
                                     {latestVer ? `v${latestVer.versionNumber}` : "v1"} ·{" "}
                                     {formatRelativeTime(d.updatedAt)}
-                                  </p>
+                                  </span>
+                                  <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-foreground" />
                                 </div>
-                              }
-                            />
-                          </motion.div>
-                        );
-                      })}
-                    </motion.div>
-                  )}
-                </div>
-              </div>
-
-              {/* Right: Live Art Director <-> Team Member Chatbox */}
-              <div className="flex h-[500px] flex-col overflow-hidden rounded-3xl border border-border bg-muted/20 lg:col-span-5">
-                <div className="flex items-center justify-between border-b border-border/70 bg-surface/60 px-4 py-3 backdrop-blur-md">
-                  <div className="flex items-center gap-2">
-                    <MessageSquare className="h-4 w-4 text-[#592CE5] dark:text-[#EADFFF]" />
-                    <span className="font-heading text-sm font-semibold text-foreground">
-                      Studio Chat
-                    </span>
-                  </div>
-                  <span className="text-[11px] text-muted-foreground">
-                    Art Director &amp; Team Member
-                  </span>
-                </div>
-
-                <div className="flex-1 space-y-3 overflow-y-auto p-4">
-                  {detail.comments.length === 0 ? (
-                    <div className="flex h-full items-center justify-center text-center text-muted-foreground">
-                      <p className="max-w-[220px] text-xs">
-                        Start chatting here to share quick review notes, edits, or questions.
-                      </p>
-                    </div>
-                  ) : (
-                    detail.comments.map((c) => {
-                      const mine = c.authorId === currentUser.id;
-                      const senderName = profileMap.get(c.authorId)?.fullName ?? "Member";
-                      return (
-                        <div
-                          key={c.id}
-                          className={cn(
-                            "flex flex-col gap-1",
-                            mine ? "items-end" : "items-start"
-                          )}
-                        >
-                          <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-                            {!mine && <span className="font-semibold text-foreground">{senderName}</span>}
-                            <span>{formatRelativeTime(c.createdAt)}</span>
-                            {mine && <span className="font-semibold text-foreground">You</span>}
-                          </div>
-                          <div
-                            className={cn(
-                              "max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed shadow-2xs",
-                              mine
-                                ? "rounded-tr-xs bg-[#3E346F] text-white"
-                                : "rounded-tl-xs border border-border bg-surface text-foreground"
-                            )}
-                          >
-                            {c.body}
-                          </div>
-                        </div>
+                              </div>
+                            }
+                          />
+                        </motion.div>
                       );
-                    })
-                  )}
-                </div>
-
-                <form
-                  onSubmit={handleAddComment}
-                  className="flex items-center gap-2 border-t border-border/70 bg-surface/60 p-3 backdrop-blur-md"
-                >
-                  <Input
-                    value={commentBody}
-                    onChange={(e) => setCommentBody(e.target.value)}
-                    placeholder="Write a message..."
-                    className="h-9 rounded-full"
-                  />
-                  <Button type="submit" size="sm" disabled={busy || !commentBody.trim()} className="rounded-full px-4">
-                    <Send className="h-3.5 w-3.5" />
-                  </Button>
-                </form>
-              </div>
+                    })}
+                  </motion.div>
+                );
+              })()}
             </div>
+                    </div>
+                  )}
+                    </motion.div>
+                    </>
+                  )}
+                </motion.div>
+              );
+            })}
           </motion.div>
-        )}
-      </AnimatePresence>
+        </LayoutGroup>
+
+        {/* Passive Slide Indicator Dots (zero buttons — shared layoutId glides cleanly across stages) */}
+        <div
+          aria-hidden
+          className="pointer-events-none mt-4 flex items-center justify-center gap-2"
+        >
+          {WORKSPACE_SECTIONS.map((sec) => {
+            const active = sec.key === activeTile;
+            return (
+              <motion.span
+                key={sec.key}
+                initial={false}
+                animate={{ width: active ? 32 : 8 }}
+                transition={accordionSpring}
+                className="relative h-1.5 overflow-hidden rounded-full bg-[#3E346F]/20 dark:bg-white/20"
+              >
+                {active && (
+                  <motion.span
+                    layoutId="project-slide-dot-active"
+                    transition={accordionSpring}
+                    className="absolute inset-0 rounded-full bg-[#592CE5] shadow-[0_0_10px_rgba(89,44,229,0.45)] dark:bg-[#D5FA73] dark:shadow-[0_0_10px_rgba(213,250,115,0.4)]"
+                  />
+                )}
+              </motion.span>
+            );
+          })}
+        </div>
+      </div>
 
       {/* ── CREATE PROMPT / UPLOAD MEDIA ANIMATED PANEL ── */}
       <Dialog
@@ -2098,6 +2487,51 @@ export function ProjectWorkspaceClient({
                     placeholder="Enter full prompt text..."
                   />
                 </div>
+                <div className="rounded-2xl border border-border/80 bg-muted/25 p-3.5 space-y-2.5">
+                  <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                    <KeyRound className="h-3.5 w-3.5 text-[#592CE5] dark:text-[#EADFFF]" />
+                    <span>Account Credentials Used (Email &amp; Password)</span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
+                        Account Email Used
+                      </label>
+                      <Input
+                        type="email"
+                        value={promptAccountEmail}
+                        onChange={(e) => setPromptAccountEmail(e.target.value)}
+                        placeholder="account@example.com"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
+                        Account Password Used
+                      </label>
+                      <div className="relative">
+                        <Input
+                          type={showPromptAccountPw ? "text" : "password"}
+                          value={promptAccountPassword}
+                          onChange={(e) => setPromptAccountPassword(e.target.value)}
+                          placeholder="Enter account password"
+                          className="pr-9"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPromptAccountPw((v) => !v)}
+                          className="absolute right-2.5 top-2 text-muted-foreground hover:text-foreground cursor-pointer"
+                          aria-label={showPromptAccountPw ? "Hide password" : "Show password"}
+                        >
+                          {showPromptAccountPw ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
                 <div>
                   <label className="mb-1 block font-medium">File</label>
                   <label
@@ -2108,10 +2542,28 @@ export function ProjectWorkspaceClient({
                     }}
                     className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-muted/20 p-4 text-center hover:border-[#592CE5]/50"
                   >
-                    <Upload className="mb-1 h-4 w-4 text-muted-foreground" />
+                    {(uploadPreviewUrl || (uploadFileUrl && isImageMediaUrl(uploadFileUrl, uploadMime))) ? (
+                      <div className="relative mb-2 h-12 w-12 overflow-hidden rounded-xl border border-border bg-muted/50">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={uploadPreviewUrl || uploadFileUrl}
+                          alt={uploadFileName || "Uploaded preview"}
+                          className="h-full w-full object-cover"
+                        />
+                        {uploadingFile && (
+                          <div className="absolute inset-0 flex items-center justify-center bg-black/45">
+                            <Loader2 className="h-4 w-4 animate-spin text-white" />
+                          </div>
+                        )}
+                      </div>
+                    ) : uploadingFile ? (
+                      <Loader2 className="mb-1 h-4 w-4 animate-spin text-[#592CE5]" />
+                    ) : (
+                      <Upload className="mb-1 h-4 w-4 text-muted-foreground" />
+                    )}
                     <span className="font-medium text-foreground">
                       {uploadingFile
-                        ? "Uploading..."
+                        ? `Uploading ${uploadFileName || "file"}...`
                         : uploadFileUrl
                         ? `Attached: ${uploadFileName || "File ready"}`
                         : "Drag & drop or click to attach file"}
@@ -2120,7 +2572,10 @@ export function ProjectWorkspaceClient({
                       type="file"
                       className="hidden"
                       disabled={uploadingFile}
-                      onChange={(e) => void handleFileSelect(e.target.files, "asset")}
+                      onChange={(e) => {
+                        void handleFileSelect(e.target.files, "asset");
+                        e.target.value = "";
+                      }}
                     />
                   </label>
                   {uploadFileUrl && (
@@ -2158,21 +2613,57 @@ export function ProjectWorkspaceClient({
                   }}
                   className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-muted/20 p-5 text-center hover:border-[#592CE5]/50"
                 >
-                  <Upload className="mb-1.5 h-5 w-5 text-muted-foreground" />
+                  {(uploadPreviewUrl || (uploadFileUrl && isImageMediaUrl(uploadFileUrl, uploadMime))) ? (
+                    <div className="relative mb-2 h-12 w-12 overflow-hidden rounded-xl border border-border bg-muted/50">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={uploadPreviewUrl || uploadFileUrl}
+                        alt={uploadFileName || "Uploaded preview"}
+                        className="h-full w-full object-cover"
+                      />
+                      {uploadingFile && (
+                        <div className="absolute inset-0 flex items-center justify-center bg-black/45">
+                          <Loader2 className="h-4 w-4 animate-spin text-white" />
+                        </div>
+                      )}
+                    </div>
+                  ) : uploadingFile ? (
+                    <Loader2 className="mb-1.5 h-5 w-5 animate-spin text-[#592CE5]" />
+                  ) : (
+                    <Upload className="mb-1.5 h-5 w-5 text-muted-foreground" />
+                  )}
                   <p className="font-medium text-foreground">
                     {uploadingFile
-                      ? "Uploading..."
+                      ? `Uploading ${uploadFileName || "file"}...`
                       : uploadFileUrl
                       ? `Ready: ${uploadFileName || uploadTitle}`
-                      : "Drag & drop or click to select file (max 20 MB)"}
+                      : "Drag & drop or click to select file (up to 500 MB)"}
                   </p>
                   <input
                     type="file"
                     className="hidden"
                     disabled={uploadingFile}
-                    onChange={(e) => void handleFileSelect(e.target.files, "asset")}
+                    onChange={(e) => {
+                      void handleFileSelect(e.target.files, "asset");
+                      e.target.value = "";
+                    }}
                   />
                 </label>
+                {uploadFileUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUploadFileUrl("");
+                      setUploadFileName("");
+                      setUploadStoragePath(null);
+                      setUploadMime(null);
+                      setUploadSize(null);
+                    }}
+                    className="text-[11px] font-medium text-rose-500 hover:underline cursor-pointer"
+                  >
+                    Remove attached file
+                  </button>
+                )}
                 <Input
                   value={uploadExternalUrl}
                   onChange={(e) => setUploadExternalUrl(e.target.value)}
@@ -2251,7 +2742,7 @@ export function ProjectWorkspaceClient({
                 {(() => {
                   const u = previewAsset.fileUrl || previewAsset.externalUrl;
                   if (!u) return null;
-                  if (isImageUrl(u, previewAsset.mimeType)) {
+                  if (isImageMediaUrl(u, previewAsset.mimeType)) {
                     return (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
@@ -2369,6 +2860,7 @@ export function ProjectWorkspaceClient({
                         type="button"
                         onClick={() => {
                           setCreatingPromptVersion(false);
+                          setShowSavedPromptPw(false);
                           setOverlayParam({ prompt: ver.id });
                         }}
                         className={cn(
@@ -2433,6 +2925,52 @@ export function ProjectWorkspaceClient({
                       />
                     </div>
 
+                    <div className="rounded-2xl border border-border/80 bg-muted/25 p-3.5 space-y-2.5">
+                      <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                        <KeyRound className="h-3.5 w-3.5 text-[#592CE5] dark:text-[#EADFFF]" />
+                        <span>Account Credentials Used (Email &amp; Password)</span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <div>
+                          <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
+                            Account Email Used
+                          </label>
+                          <Input
+                            type="email"
+                            value={newVerAccountEmail}
+                            onChange={(e) => setNewVerAccountEmail(e.target.value)}
+                            placeholder="account@example.com"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
+                            Account Password Used
+                          </label>
+                          <div className="relative">
+                            <Input
+                              type={showNewVerAccountPw ? "text" : "password"}
+                              value={newVerAccountPassword}
+                              onChange={(e) => setNewVerAccountPassword(e.target.value)}
+                              placeholder="Enter account password"
+                              className="pr-9"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowNewVerAccountPw((v) => !v)}
+                              className="absolute right-2.5 top-2 text-muted-foreground hover:text-foreground cursor-pointer"
+                              aria-label={showNewVerAccountPw ? "Hide password" : "Show password"}
+                            >
+                              {showNewVerAccountPw ? (
+                                <EyeOff className="h-4 w-4" />
+                              ) : (
+                                <Eye className="h-4 w-4" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
                     <div>
                       <label className="mb-1 block font-medium">File</label>
                       <label
@@ -2443,10 +2981,28 @@ export function ProjectWorkspaceClient({
                         }}
                         className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-muted/20 p-4 text-center hover:border-[#592CE5]/50"
                       >
-                        <Upload className="mb-1 h-4 w-4 text-muted-foreground" />
+                        {(newVerPreviewUrl || (newVerFileUrl && isImageMediaUrl(newVerFileUrl))) ? (
+                          <div className="relative mb-2 h-12 w-12 overflow-hidden rounded-xl border border-border bg-muted/50">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={newVerPreviewUrl || newVerFileUrl}
+                              alt={newVerFileName || "Version file preview"}
+                              className="h-full w-full object-cover"
+                            />
+                            {uploadingVerFile && (
+                              <div className="absolute inset-0 flex items-center justify-center bg-black/45">
+                                <Loader2 className="h-4 w-4 animate-spin text-white" />
+                              </div>
+                            )}
+                          </div>
+                        ) : uploadingVerFile ? (
+                          <Loader2 className="mb-1 h-4 w-4 animate-spin text-[#592CE5]" />
+                        ) : (
+                          <Upload className="mb-1 h-4 w-4 text-muted-foreground" />
+                        )}
                         <span className="font-medium text-foreground">
                           {uploadingVerFile
-                            ? "Uploading..."
+                            ? `Uploading ${newVerFileName || "file"}...`
                             : newVerFileUrl
                             ? `Attached: ${newVerFileName || "File ready"}`
                             : "Drag & drop or click to attach file"}
@@ -2455,7 +3011,10 @@ export function ProjectWorkspaceClient({
                           type="file"
                           className="hidden"
                           disabled={uploadingVerFile}
-                          onChange={(e) => void handleFileSelect(e.target.files, "prompt_version")}
+                          onChange={(e) => {
+                            void handleFileSelect(e.target.files, "prompt_version");
+                            e.target.value = "";
+                          }}
                         />
                       </label>
                       {newVerFileUrl && (
@@ -2539,6 +3098,103 @@ export function ProjectWorkspaceClient({
                       </pre>
                     </div>
 
+                    {(typeof selectedPromptVersion.settings?.accountEmail === "string" ||
+                      typeof selectedPromptVersion.settings?.accountPassword === "string") && (
+                      <div className="rounded-2xl border border-border/80 bg-muted/25 p-3.5 space-y-2">
+                        <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          <KeyRound className="h-3.5 w-3.5 text-[#592CE5] dark:text-[#EADFFF]" />
+                          <span>Account Credentials Used</span>
+                        </div>
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                          <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface/80 px-3 py-2">
+                            <div className="min-w-0">
+                              <p className="text-[10px] text-muted-foreground">Account Email</p>
+                              <p className="truncate font-mono text-xs font-medium text-foreground">
+                                {typeof selectedPromptVersion.settings?.accountEmail === "string" &&
+                                selectedPromptVersion.settings.accountEmail
+                                  ? selectedPromptVersion.settings.accountEmail
+                                  : "—"}
+                              </p>
+                            </div>
+                            {typeof selectedPromptVersion.settings?.accountEmail === "string" &&
+                              selectedPromptVersion.settings.accountEmail && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void copyToClipboard(
+                                      String(selectedPromptVersion.settings?.accountEmail ?? "")
+                                    ).then((ok) =>
+                                      toast({
+                                        title: ok ? "Email copied" : "Unable to copy",
+                                        variant: ok ? "success" : "warning",
+                                      })
+                                    );
+                                  }}
+                                  className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+                                  title="Copy email"
+                                >
+                                  <Copy className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                          </div>
+                          <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface/80 px-3 py-2">
+                            <div className="min-w-0">
+                              <p className="text-[10px] text-muted-foreground">Account Password</p>
+                              <p className="truncate font-mono text-xs font-medium text-foreground">
+                                {typeof selectedPromptVersion.settings?.accountPassword ===
+                                  "string" && selectedPromptVersion.settings.accountPassword
+                                  ? showSavedPromptPw
+                                    ? selectedPromptVersion.settings.accountPassword
+                                    : "•".repeat(
+                                        Math.min(
+                                          12,
+                                          selectedPromptVersion.settings.accountPassword.length
+                                        )
+                                      )
+                                  : "—"}
+                              </p>
+                            </div>
+                            {typeof selectedPromptVersion.settings?.accountPassword === "string" &&
+                              selectedPromptVersion.settings.accountPassword && (
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowSavedPromptPw((v) => !v)}
+                                    className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+                                    title={showSavedPromptPw ? "Hide password" : "Show password"}
+                                  >
+                                    {showSavedPromptPw ? (
+                                      <EyeOff className="h-3.5 w-3.5" />
+                                    ) : (
+                                      <Eye className="h-3.5 w-3.5" />
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void copyToClipboard(
+                                        String(
+                                          selectedPromptVersion.settings?.accountPassword ?? ""
+                                        )
+                                      ).then((ok) =>
+                                        toast({
+                                          title: ok ? "Password copied" : "Unable to copy",
+                                          variant: ok ? "success" : "warning",
+                                        })
+                                      );
+                                    }}
+                                    className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+                                    title="Copy password"
+                                  >
+                                    <Copy className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              )}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
                     <div className="space-y-1.5">
                       <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                         File
@@ -2551,7 +3207,7 @@ export function ProjectWorkspaceClient({
                               controls
                               className="max-h-64 w-full rounded-xl border border-border bg-black"
                             />
-                          ) : isImageUrl(selectedPromptVersion.outputUrl) ? (
+                          ) : isImageMediaUrl(selectedPromptVersion.outputUrl) ? (
                             // eslint-disable-next-line @next/next/no-img-element
                             <img
                               src={selectedPromptVersion.outputUrl}
@@ -2611,7 +3267,10 @@ export function ProjectWorkspaceClient({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-            onClick={() => setOverlayParam({ submission: null })}
+            onClick={() => {
+              setSelectedDelivVersionId(null);
+              setOverlayParam({ submission: null });
+            }}
           >
             <motion.div
               layoutId={`review-tile-${selectedDeliverable.id}`}
@@ -2623,14 +3282,17 @@ export function ProjectWorkspaceClient({
                 <div>
                   <Badge
                     variant={
-                      selectedDeliverable.status === "internally_approved"
+                      selectedDeliverable.status === "internally_approved" ||
+                      selectedDeliverable.status === "client_approved"
                         ? "lime"
                         : selectedDeliverable.status === "revision_required"
                         ? "amber"
                         : "indigo"
                     }
                   >
-                    {selectedDeliverable.status.replace(/_/g, " ")}
+                    {selectedDeliverable.status === "revision_required"
+                      ? "Revoked · Revision Required"
+                      : selectedDeliverable.status.replace(/_/g, " ")}
                   </Badge>
                   <h3 className="mt-1 font-heading text-lg font-bold text-foreground">
                     {selectedDeliverable.title}
@@ -2638,8 +3300,11 @@ export function ProjectWorkspaceClient({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setOverlayParam({ submission: null })}
-                  className="rounded-full p-1.5 text-muted-foreground hover:bg-muted"
+                  onClick={() => {
+                    setSelectedDelivVersionId(null);
+                    setOverlayParam({ submission: null });
+                  }}
+                  className="rounded-full p-1.5 text-muted-foreground hover:bg-muted cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -2656,54 +3321,122 @@ export function ProjectWorkspaceClient({
                 </motion.div>
               )}
 
-              {/* Version History */}
-              <div className="space-y-2">
-                <p className="font-semibold text-foreground">
-                  Version History ({selectedDeliverable.versions.length})
-                </p>
-                {selectedDeliverable.versions.map((v) => (
-                  <div
-                    key={v.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border/70 bg-muted/30 px-3.5 py-2.5"
-                  >
-                    <div className="space-y-0.5">
-                      <span className="font-semibold text-foreground">v{v.versionNumber}</span>
-                      <span className="ml-2 text-muted-foreground">
-                        by {v.submittedBy ? profileMap.get(v.submittedBy)?.fullName ?? "Member" : "Member"} ·{" "}
-                        {formatDateTime(v.createdAt)}
-                      </span>
-                      {v.notes && <p className="text-muted-foreground">{v.notes}</p>}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {v.fileUrl && (
-                        <a
-                          href={v.fileUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-3 py-1 font-medium hover:bg-muted"
-                        >
-                          <Download className="h-3 w-3" /> File
-                        </a>
+              {/* Live Media / Content Showcase for Selected Version */}
+              {(() => {
+                const versions = selectedDeliverable.versions;
+                const activeVer =
+                  (selectedDelivVersionId
+                    ? versions.find((v) => v.id === selectedDelivVersionId)
+                    : null) ?? versions[versions.length - 1];
+                if (!activeVer) return null;
+
+                return (
+                  <div className="space-y-3">
+                    {versions.length > 1 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {versions.map((v) => (
+                          <button
+                            key={v.id}
+                            type="button"
+                            onClick={() => setSelectedDelivVersionId(v.id)}
+                            className={cn(
+                              "rounded-full border px-3 py-1 text-[11px] font-medium transition-colors cursor-pointer",
+                              activeVer.id === v.id
+                                ? "border-[#3E346F] bg-[#3E346F] text-white"
+                                : "border-border bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground"
+                            )}
+                          >
+                            Version {v.versionNumber}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="overflow-hidden rounded-2xl border border-border bg-muted/25 p-3 space-y-2.5">
+                      {activeVer.fileUrl && isVideoUrl(activeVer.fileUrl) ? (
+                        <video
+                          src={activeVer.fileUrl}
+                          controls
+                          className="max-h-[42vh] w-full rounded-xl border border-border bg-black"
+                        />
+                      ) : activeVer.fileUrl && isImageMediaUrl(activeVer.fileUrl) ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={activeVer.fileUrl}
+                          alt={`${selectedDeliverable.title} v${activeVer.versionNumber}`}
+                          className="max-h-[42vh] w-full rounded-xl border border-border object-contain bg-black/5"
+                        />
+                      ) : activeVer.fileUrl ? (
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface/80 p-3">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
+                            <span className="truncate font-medium text-foreground">
+                              Submitted File (v{activeVer.versionNumber})
+                            </span>
+                          </div>
+                          <a
+                            href={activeVer.fileUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#3E346F] px-3 py-1 text-[11px] font-medium text-white hover:opacity-90"
+                          >
+                            <Download className="h-3 w-3" /> Open / Download
+                          </a>
+                        </div>
+                      ) : null}
+
+                      {activeVer.externalUrl && (
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface/80 p-3">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Link2 className="h-4 w-4 shrink-0 text-[#592CE5] dark:text-[#EADFFF]" />
+                            <span className="truncate text-foreground">{activeVer.externalUrl}</span>
+                          </div>
+                          <a
+                            href={activeVer.externalUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-surface px-3 py-1 text-[11px] font-medium hover:bg-muted"
+                          >
+                            <ExternalLink className="h-3 w-3" /> Open Link
+                          </a>
+                        </div>
                       )}
-                      {v.externalUrl && (
-                        <a
-                          href={v.externalUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-3 py-1 font-medium hover:bg-muted"
-                        >
-                          <ExternalLink className="h-3 w-3" /> Link
-                        </a>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                        <span>
+                          v{activeVer.versionNumber} submitted by{" "}
+                          <strong className="font-medium text-foreground">
+                            {activeVer.submittedBy
+                              ? profileMap.get(activeVer.submittedBy)?.fullName ?? "Member"
+                              : "Member"}
+                          </strong>{" "}
+                          · {formatDateTime(activeVer.createdAt)}
+                        </span>
+                        {activeVer.fileUrl && (
+                          <a
+                            href={activeVer.fileUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 font-medium text-[#592CE5] hover:underline dark:text-[#EADFFF]"
+                          >
+                            <Download className="h-3 w-3" /> Download
+                          </a>
+                        )}
+                      </div>
+                      {activeVer.notes && (
+                        <p className="rounded-xl bg-surface/70 px-3 py-2 text-foreground">
+                          {activeVer.notes}
+                        </p>
                       )}
                     </div>
                   </div>
-                ))}
-              </div>
+                );
+              })()}
 
-              {/* Reviews on this deliverable */}
+              {/* Reviews / Comments Log on this deliverable */}
               {detail.reviews.filter((r) => r.deliverableId === selectedDeliverable.id).length > 0 && (
                 <div className="space-y-2">
-                  <p className="font-semibold text-foreground">Feedback Log</p>
+                  <p className="font-semibold text-foreground">Review Comments</p>
                   {detail.reviews
                     .filter((r) => r.deliverableId === selectedDeliverable.id)
                     .map((r) => (
@@ -2711,7 +3444,7 @@ export function ProjectWorkspaceClient({
                         <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                           <span className="font-semibold text-foreground">
                             {profileMap.get(r.reviewerId)?.fullName ?? "Art Director"} ·{" "}
-                            {r.decision.replace(/_/g, " ")}
+                            {r.decision === "revision_required" ? "Revoked" : "Approved"}
                           </span>
                           <span>{formatRelativeTime(r.createdAt)}</span>
                         </div>
@@ -2721,7 +3454,7 @@ export function ProjectWorkspaceClient({
                 </div>
               )}
 
-              {/* Art Director Controls */}
+              {/* Art Director Comment + Approve or Revoke Controls */}
               {isAD && selectedDeliverable.status !== "draft" && (
                 <div className="space-y-3 border-t border-border pt-4">
                   <Textarea
@@ -2733,7 +3466,7 @@ export function ProjectWorkspaceClient({
                         [selectedDeliverable.id]: e.target.value,
                       }))
                     }
-                    placeholder="Enter approval note or revision instructions..."
+                    placeholder="Add review comment or reason to revoke..."
                   />
                   <div className="flex flex-wrap justify-end gap-2">
                     <Button
@@ -2743,9 +3476,10 @@ export function ProjectWorkspaceClient({
                       onClick={() =>
                         void handleReview(selectedDeliverable.id, "revision_required")
                       }
+                      className="border-amber-400/60 text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
                     >
                       <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
-                      Request Changes
+                      Revoke
                     </Button>
                     <Button
                       size="sm"
@@ -2753,15 +3487,228 @@ export function ProjectWorkspaceClient({
                       onClick={() => void handleReview(selectedDeliverable.id, "approved")}
                     >
                       <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />
-                      Approve Work
+                      Approve
                     </Button>
                   </div>
+
+                  {detail.clientApprovalUrl &&
+                    (selectedDeliverable.status === "internally_approved" ||
+                      selectedDeliverable.status === "sent_to_client" ||
+                      selectedDeliverable.status === "client_approved" ||
+                      approvalSuccessId === selectedDeliverable.id) && (
+                      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#95C91A]/55 bg-[#D5FA73]/18 p-3.5 dark:border-[#D5FA73]/40 dark:bg-[#192014]">
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <p className="flex items-center gap-1.5 font-semibold text-[#15121F] dark:text-[#D5FA73]">
+                            <Link2 className="h-3.5 w-3.5 shrink-0" />
+                            Client Approval Link
+                          </p>
+                          <p className="truncate font-mono text-[11px] text-foreground/80">
+                            {typeof window !== "undefined"
+                              ? `${window.location.origin}${detail.clientApprovalUrl}`
+                              : detail.clientApprovalUrl}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              const fullUrl =
+                                typeof window !== "undefined"
+                                  ? `${window.location.origin}${detail.clientApprovalUrl}`
+                                  : detail.clientApprovalUrl ?? "";
+                              void copyToClipboard(fullUrl).then((ok) =>
+                                toast({
+                                  title: ok ? "Client approval link copied" : "Unable to copy",
+                                  variant: ok ? "success" : "warning",
+                                })
+                              );
+                            }}
+                          >
+                            <Copy className="mr-1 h-3 w-3" />
+                            Copy
+                          </Button>
+                          <a
+                            href={detail.clientApprovalUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex h-8 items-center gap-1 rounded-full bg-[#3E346F] px-3 text-[11px] font-semibold text-white hover:opacity-90"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                            Open
+                          </a>
+                        </div>
+                      </div>
+                    )}
                 </div>
               )}
+
+              {/* Team Member Quick Resubmit Button inside Revoked Deliverable Tile */}
+              {!isAD &&
+                (isOwner || isCollab) &&
+                !isCompleted &&
+                selectedDeliverable.status === "revision_required" && (
+                  <div className="flex justify-end border-t border-border pt-4">
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        const target = selectedDeliverable;
+                        setSelectedDelivVersionId(null);
+                        setOverlayParam({ submission: null });
+                        openSubmitTileModal(target);
+                      }}
+                    >
+                      <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                      Resubmit Updated Version
+                    </Button>
+                  </div>
+                )}
             </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* ── DELIVERABLE SUBMIT / RESUBMIT MODAL (Triggered from Submit / Resubmit Tile) ── */}
+      <Dialog open={submitModalOpen} onOpenChange={setSubmitModalOpen}>
+        <DialogContent className="max-w-lg rounded-3xl">
+          <DialogHeader>
+            <DialogTitle>
+              {isRevision || targetDeliverableId
+                ? "Resubmit Work for Review"
+                : "Submit Deliverable for Review"}
+            </DialogTitle>
+            <DialogDescription>
+              Attach a video, image, file, or link and submit to the Art Director.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3.5 text-xs">
+            {detail.deliverables.length > 0 && (
+              <div>
+                <label className="mb-1 block font-medium">Deliverable Target</label>
+                <Select
+                  value={targetDeliverableId}
+                  onChange={(e) => {
+                    setTargetDeliverableId(e.target.value);
+                    const match = detail.deliverables.find((d) => d.id === e.target.value);
+                    if (match) setDelivTitle(match.title);
+                  }}
+                >
+                  <option value="">Create New Deliverable</option>
+                  {detail.deliverables.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      New Version of: {d.title}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            )}
+
+            <div>
+              <label className="mb-1 block font-medium">Deliverable Title *</label>
+              <Input
+                value={delivTitle}
+                onChange={(e) => setDelivTitle(e.target.value)}
+                placeholder="e.g. Hero Ad Reel v1"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block font-medium">Upload Deliverable File</label>
+              <label
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  void handleFileSelect(e.dataTransfer.files, "deliverable");
+                }}
+                className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-muted/20 p-4 text-center hover:border-[#592CE5]/50"
+              >
+                {delivPreviewUrl || (delivFileUrl && isImageMediaUrl(delivFileUrl)) ? (
+                  <div className="relative mb-2 h-12 w-12 overflow-hidden rounded-xl border border-border bg-muted/50">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={delivPreviewUrl || delivFileUrl}
+                      alt={delivFileName || "Deliverable preview"}
+                      className="h-full w-full object-cover"
+                    />
+                    {uploadingFile && (
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/45">
+                        <Loader2 className="h-4 w-4 animate-spin text-white" />
+                      </div>
+                    )}
+                  </div>
+                ) : uploadingFile ? (
+                  <Loader2 className="mb-1 h-4 w-4 animate-spin text-[#592CE5]" />
+                ) : (
+                  <Upload className="mb-1 h-4 w-4 text-muted-foreground" />
+                )}
+                <span className="font-medium text-foreground">
+                  {uploadingFile
+                    ? `Uploading ${delivFileName || "file"}...`
+                    : delivFileUrl
+                    ? `Attached: ${delivFileName || "Deliverable File"}`
+                    : "Drag & drop or click to attach video, image, or file"}
+                </span>
+                <input
+                  type="file"
+                  className="hidden"
+                  disabled={uploadingFile}
+                  onChange={(e) => {
+                    void handleFileSelect(e.target.files, "deliverable");
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            </div>
+
+            <div>
+              <label className="mb-1 block font-medium">External URL (Optional)</label>
+              <Input
+                value={delivExternalUrl}
+                onChange={(e) => setDelivExternalUrl(e.target.value)}
+                placeholder="https://... (Drive, Figma, deployment...)"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block font-medium">Submission Notes</label>
+              <Textarea
+                rows={3}
+                value={delivNotes}
+                onChange={(e) => setDelivNotes(e.target.value)}
+                placeholder="Summary of changes or submission notes..."
+              />
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setSubmitModalOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy || uploadingFile}
+                onClick={() => void handleDeliverableAction(true)}
+              >
+                Save Draft
+              </Button>
+              <Button
+                type="button"
+                disabled={busy || uploadingFile}
+                onClick={() => void handleDeliverableAction(false)}
+              >
+                <Send className="mr-1.5 h-3.5 w-3.5" />
+                {isRevision || targetDeliverableId ? "Resubmit Work" : "Submit for Review"}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* ── BRAND ASSET / REFERENCE PREVIEW MODAL ── */}
       <Dialog open={Boolean(brandPreviewFile)} onOpenChange={(o) => !o && setBrandPreviewFile(null)}>
@@ -2772,7 +3719,7 @@ export function ProjectWorkspaceClient({
           </DialogHeader>
           {brandPreviewFile && (
             <div className="space-y-4 text-xs">
-              {isImageUrl(brandPreviewFile.url, brandPreviewFile.type) ? (
+              {isImageMediaUrl(brandPreviewFile.url, brandPreviewFile.type) ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={brandPreviewFile.url}
@@ -2813,6 +3760,200 @@ export function ProjectWorkspaceClient({
           router.refresh();
         }}
       />
+
+      {/* ── FLOATING PER-PROJECT CHATBOT (Always accessible across any tile/modal in this project) ── */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="pointer-events-auto fixed bottom-5 right-5 z-[60] flex flex-col items-end gap-3"
+      >
+        <AnimatePresence>
+          {chatOpen && (
+            <motion.div
+              key={`project-chat-${project.id}`}
+              initial={{ opacity: 0, y: 14, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 14, scale: 0.96 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="flex h-[460px] max-h-[75vh] w-[calc(100vw-2.5rem)] max-w-[380px] flex-col overflow-hidden rounded-[26px] border border-[#592CE5]/35 bg-surface/95 shadow-2xl shadow-[#3E346F]/25 ring-1 ring-inset ring-white/40 backdrop-blur-2xl dark:border-[#EADFFF]/20 dark:bg-[#171324]/95 dark:shadow-black/70 dark:ring-white/10"
+            >
+              {/* Chatbot Header */}
+              <div className="flex items-center justify-between gap-2 border-b border-border/70 bg-gradient-to-r from-[#3E346F] to-[#554985] px-4 py-3 text-white">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/15">
+                    <MessageSquare className="h-4 w-4 text-[#D5FA73]" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate font-heading text-sm font-bold leading-tight">
+                      {client?.businessName || project.title}
+                    </p>
+                    <p className="truncate text-[10px] text-white/80">
+                      Project Chat · {detail.comments.length}{" "}
+                      {detail.comments.length === 1 ? "message" : "messages"}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatSeenCount(detail.comments.length);
+                    setChatOpen(false);
+                  }}
+                  aria-label="Close project chat"
+                  className="rounded-full p-1.5 text-white/80 transition-colors hover:bg-white/15 hover:text-white cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Message Feed */}
+              <div className="flex-1 space-y-3 overflow-y-auto p-4">
+                {detail.comments.length === 0 ? (
+                  <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-muted-foreground">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-border bg-muted/40">
+                      <MessageSquare className="h-4 w-4 text-[#592CE5] dark:text-[#EADFFF]" />
+                    </div>
+                    <p className="max-w-[230px] text-xs">
+                      Chat for <strong className="font-semibold text-foreground">{client?.businessName || project.title}</strong>. Share notes, updates, or questions anywhere in this project.
+                    </p>
+                  </div>
+                ) : (
+                  detail.comments.map((c) => {
+                    const mine = c.authorId === currentUser.id;
+                    const sender = profileMap.get(c.authorId);
+                    const senderName = sender?.fullName ?? "Member";
+                    return (
+                      <div
+                        key={c.id}
+                        className={cn(
+                          "flex flex-col gap-1",
+                          mine ? "items-end" : "items-start"
+                        )}
+                      >
+                        <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                          {!mine && (
+                            <span className="font-semibold text-foreground">
+                              {senderName}
+                            </span>
+                          )}
+                          <span>{formatRelativeTime(c.createdAt)}</span>
+                          {mine && (
+                            <span className="font-semibold text-foreground">You</span>
+                          )}
+                        </div>
+                        <div
+                          className={cn(
+                            "max-w-[85%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed shadow-2xs",
+                            mine
+                              ? "rounded-tr-xs bg-[#3E346F] text-white"
+                              : "rounded-tl-xs border border-border bg-muted/45 text-foreground"
+                          )}
+                        >
+                          {c.body}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+                <div ref={chatEndRef} />
+              </div>
+
+              {/* Compose Bar */}
+              <form
+                onSubmit={handleAddComment}
+                className="flex items-center gap-2 border-t border-border/70 bg-surface/80 p-3 backdrop-blur-md dark:bg-[#141020]/80"
+              >
+                <Input
+                  autoFocus
+                  value={commentBody}
+                  onChange={(e) => setCommentBody(e.target.value)}
+                  placeholder="Write a message..."
+                  className="h-9 rounded-full"
+                />
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={chatSending || !commentBody.trim()}
+                  className="h-9 rounded-full px-3.5"
+                >
+                  {chatSending ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Send className="h-3.5 w-3.5" />
+                  )}
+                </Button>
+              </form>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Premium Floating Bottom-Right Chat Launcher */}
+        <motion.button
+          type="button"
+          whileHover={{ y: -2, scale: 1.02 }}
+          whileTap={{ scale: 0.97 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          onClick={() => {
+            setChatSeenCount(detail.comments.length);
+            setChatOpen((v) => !v);
+          }}
+          aria-expanded={chatOpen}
+          aria-label={chatOpen ? "Close project chat" : "Open project chat"}
+          className="group relative flex h-13 items-center gap-3 rounded-full border border-white/18 bg-[#171324]/92 py-1.5 pl-1.5 pr-4 text-left text-white shadow-[0_18px_40px_-10px_rgba(21,18,31,0.55),0_8px_24px_-6px_rgba(89,44,229,0.42)] ring-1 ring-inset ring-white/15 backdrop-blur-2xl transition-all duration-300 hover:border-[#EADFFF]/35 hover:shadow-[0_22px_48px_-10px_rgba(89,44,229,0.58)] cursor-pointer dark:bg-[#19142A]/95"
+        >
+          {/* Ambient luminous halo */}
+          <span
+            aria-hidden
+            className="pointer-events-none absolute -inset-1 -z-10 rounded-full bg-gradient-to-r from-[#592CE5]/40 via-[#3E346F]/30 to-[#D5FA73]/25 opacity-60 blur-lg transition-opacity duration-300 group-hover:opacity-100"
+          />
+          {/* Top optical specular highlight */}
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-x-5 top-0 h-px bg-gradient-to-r from-transparent via-white/45 to-transparent"
+          />
+
+          {/* Jewel Icon Orb */}
+          <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#683BF2] via-[#592CE5] to-[#3E346F] shadow-inner shadow-white/25 ring-1 ring-white/20 transition-transform duration-300 group-hover:scale-105">
+            {chatOpen ? (
+              <X className="h-4 w-4 text-[#D5FA73]" />
+            ) : (
+              <MessageSquare className="h-4 w-4 text-white" />
+            )}
+            <span
+              className={cn(
+                "absolute right-0.5 top-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#171324]",
+                unreadChatCount > 0 ? "bg-[#D5FA73] animate-pulse" : "bg-[#D5FA73]"
+              )}
+            />
+          </span>
+
+          {/* Crisp Typography */}
+          <div className="min-w-0 pr-0.5">
+            <p className="font-heading text-xs font-semibold tracking-tight text-white">
+              {chatOpen ? "Close Chat" : "Project Chat"}
+            </p>
+            <p className="max-w-[125px] truncate text-[10px] font-medium text-[#EADFFF]/75">
+              {chatOpen
+                ? client?.businessName || project.title
+                : unreadChatCount > 0
+                ? `${unreadChatCount} new ${unreadChatCount === 1 ? "message" : "messages"}`
+                : detail.comments.length > 0
+                ? `${detail.comments.length} ${detail.comments.length === 1 ? "message" : "messages"}`
+                : client?.businessName || "Live team channel"}
+            </p>
+          </div>
+
+          {/* Count / Unread Pill */}
+          {!chatOpen && unreadChatCount > 0 ? (
+            <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-[#D5FA73] px-2 text-[10px] font-bold text-[#15121F] shadow-[0_0_14px_rgba(213,250,115,0.45)]">
+              {unreadChatCount}
+            </span>
+          ) : !chatOpen && detail.comments.length > 0 ? (
+            <span className="flex h-6 min-w-6 items-center justify-center rounded-full border border-white/12 bg-white/10 px-2 text-[10px] font-semibold tabular-nums text-[#EADFFF]">
+              {detail.comments.length}
+            </span>
+          ) : null}
+        </motion.button>
+      </div>
     </AppShell>
   );
 }

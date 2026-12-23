@@ -1,4 +1,5 @@
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { getClientApprovalPath } from "@/lib/auth/crypto";
 import {
   previewAcceptInvitation,
   previewAddComment,
@@ -102,10 +103,27 @@ export async function getProjectDetail(
   projectId: string,
   user: Profile
 ): Promise<ProjectDetailSnapshot | null> {
-  if (isSupabaseConfigured()) {
-    return supabaseGetProjectDetail(projectId, user);
-  }
-  return previewGetProjectDetail(projectId, user);
+  const detail = isSupabaseConfigured()
+    ? await supabaseGetProjectDetail(projectId, user)
+    : previewGetProjectDetail(projectId, user);
+  if (!detail) return null;
+
+  const isApproved =
+    detail.project.status === "internally_approved" ||
+    detail.project.status === "sent_to_client" ||
+    detail.project.status === "client_approved" ||
+    detail.project.status === "completed" ||
+    detail.deliverables.some(
+      (d) =>
+        d.status === "internally_approved" ||
+        d.status === "sent_to_client" ||
+        d.status === "client_approved"
+    );
+
+  return {
+    ...detail,
+    clientApprovalUrl: isApproved ? getClientApprovalPath(projectId) : null,
+  };
 }
 
 export async function claimClientResponsibilityAtomic(clientId: string, user: Profile) {

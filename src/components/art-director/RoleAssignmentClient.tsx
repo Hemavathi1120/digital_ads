@@ -1,11 +1,14 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
+  ArrowRight,
   UserPlus,
   Ban,
+  CalendarClock,
   CheckCircle2,
   Copy,
   Trash2,
@@ -16,6 +19,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { DeleteMemberDialog, TileDeleteButton } from "@/components/projects/DeleteProjectDialog";
+import { TeamMappingDashboard } from "@/components/art-director/TeamMappingDashboard";
 import {
   VerticalTile,
   TILE_STAGGER_CONTAINER,
@@ -37,10 +41,13 @@ import {
 } from "@/components/ui/dialog";
 import { useAppContext } from "@/components/providers/AppProviders";
 import { useWorkspaceSnapshot } from "@/lib/hooks/useWorkspaceSnapshot";
-import { formatRelativeTime } from "@/lib/utils";
+import { cn, formatDateTime, formatRelativeTime, getDeadlineMeta } from "@/lib/utils";
 import {
+  ActivityLog,
   DEPARTMENT_META,
   DepartmentKey,
+  EnrichedProject,
+  PROJECT_STATUS_META,
   Profile,
   ApprovedUserInvitation,
   ROLE_META,
@@ -54,6 +61,8 @@ interface RoleAssignmentGalleryProps {
   currentUser: Profile;
   profiles: Profile[];
   invitations: ApprovedUserInvitation[];
+  projects?: EnrichedProject[];
+  activityLogs?: ActivityLog[];
   refresh: () => Promise<void>;
 }
 
@@ -61,6 +70,8 @@ export function RoleAssignmentGallery({
   currentUser,
   profiles,
   invitations,
+  projects = [],
+  activityLogs = [],
   refresh,
 }: RoleAssignmentGalleryProps) {
   const router = useRouter();
@@ -104,8 +115,8 @@ export function RoleAssignmentGallery({
       u.departmentKeys?.length > 0
         ? u.departmentKeys
         : u.departmentKey
-        ? [u.departmentKey]
-        : ["content_creator" as DepartmentKey];
+          ? [u.departmentKey]
+          : ["content_creator" as DepartmentKey];
     setEditDepts(depts);
     setEditNewPassword("");
   }
@@ -267,12 +278,12 @@ export function RoleAssignmentGallery({
         </div>
       </section>
 
-      {/* Portrait 3:5 Gallery Grid */}
+      {/* Minimal Portrait Tile Grid */}
       <motion.div
         variants={TILE_STAGGER_CONTAINER}
         initial="hidden"
         animate="show"
-        className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+        className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
       >
         {/* Add Member Portrait Tile */}
         <motion.div variants={TILE_STAGGER_ITEM}>
@@ -284,18 +295,19 @@ export function RoleAssignmentGallery({
             className="border-dashed border-[#592CE5]/45 bg-[#592CE5]/5 dark:bg-[#3E346F]/20"
             topRight={<Badge variant="indigo">Invite</Badge>}
             visual={
-              <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-[#592CE5]/40 bg-surface/85 text-[#592CE5] shadow-md backdrop-blur-md dark:bg-[#15121F]/75 dark:text-[#EADFFF]">
-                <UserPlus className="h-8 w-8" />
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#592CE5]/35 bg-surface/75 text-[#592CE5] shadow-sm backdrop-blur-md transition-transform duration-300 group-hover:scale-105 dark:bg-[#15121F]/65 dark:text-[#EADFFF]">
+                <UserPlus className="h-6 w-6" />
               </div>
             }
             footer={
-              <div>
-                <h3 className="font-heading text-base font-semibold text-foreground">
+              <div className="space-y-1">
+                <h3 className="font-heading text-base font-bold tracking-tight text-foreground">
                   Add Member
                 </h3>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  Approve &amp; assign portal access
-                </p>
+                <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span className="truncate">Approve &amp; assign role</span>
+                  <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-foreground" />
+                </div>
               </div>
             }
           />
@@ -307,14 +319,14 @@ export function RoleAssignmentGallery({
             u.departmentKeys?.length > 0
               ? u.departmentKeys
               : u.departmentKey
-              ? [u.departmentKey]
-              : [];
+                ? [u.departmentKey]
+                : [];
           const deptLabel =
             u.roleKey === "art_director"
               ? "Agency Admin"
               : deptList.length > 0
-              ? deptList.map((dk) => DEPARTMENT_META[dk]?.shortLabel ?? dk).join(" · ")
-              : "General";
+                ? deptList.map((dk) => DEPARTMENT_META[dk]?.shortLabel ?? dk).join(" · ")
+                : "General";
 
           return (
             <motion.div key={u.id} variants={TILE_STAGGER_ITEM}>
@@ -322,7 +334,7 @@ export function RoleAssignmentGallery({
                 layoutId={`member-tile-${u.id}`}
                 onClick={() => openEdit(u.id)}
                 accent={u.isActive ? (u.roleKey === "art_director" ? "indigo" : "lime") : "amber"}
-                backgroundImage="/images/tile-roles.jpg"
+                backgroundImage={u.avatarUrl || "/images/tile-roles.jpg"}
                 ariaLabel={`Edit ${u.fullName}`}
                 topLeft={
                   u.id !== currentUser.id ? (
@@ -333,25 +345,36 @@ export function RoleAssignmentGallery({
                   ) : undefined
                 }
                 topRight={
-                  <Badge variant={u.isActive ? "lime" : "danger"}>
+                  <Badge variant={u.isActive ? "lime" : "danger"} className="backdrop-blur-md">
                     {u.isActive ? "Active" : "Inactive"}
                   </Badge>
                 }
                 visual={
-                  <div className="flex flex-col items-center gap-3">
-                    <Avatar name={u.fullName} src={u.avatarUrl} size="lg" />
-                    <Badge variant={u.roleKey === "art_director" ? "indigo" : "neutral"}>
-                      {ROLE_META[u.roleKey].label}
-                    </Badge>
-                  </div>
+                  u.avatarUrl ? (
+                    <div className="h-full w-full" aria-hidden />
+                  ) : (
+                    <Avatar
+                      name={u.fullName}
+                      size="lg"
+                      className="h-16 w-16 shadow-md transition-transform duration-300 group-hover:scale-105"
+                    />
+                  )
                 }
                 footer={
                   <div className="space-y-1">
-                    <h3 className="font-heading text-base font-semibold text-foreground truncate">
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded-full bg-[#3E346F]/12 px-2 py-0.5 text-[10px] font-semibold text-[#3E346F] dark:bg-white/10 dark:text-[#EADFFF]">
+                        {ROLE_META[u.roleKey].label}
+                      </span>
+                      <span className="truncate text-[11px] text-muted-foreground">{deptLabel}</span>
+                    </div>
+                    <h3 className="font-heading text-base font-bold tracking-tight text-foreground truncate">
                       {u.fullName}
                     </h3>
-                    <p className="text-xs text-muted-foreground truncate">{deptLabel}</p>
-                    <p className="text-[11px] text-muted-foreground/80 truncate">{u.email}</p>
+                    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                      <span className="truncate">{u.email}</span>
+                      <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-foreground" />
+                    </div>
                   </div>
                 }
               />
@@ -366,34 +389,32 @@ export function RoleAssignmentGallery({
           <p className="font-heading text-sm font-semibold text-foreground">
             Pending Invitations ({pendingInvites.length})
           </p>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
             {pendingInvites.map((inv) => (
               <VerticalTile
                 key={inv.id}
                 interactive={false}
                 accent="neutral"
+                backgroundImage="/images/tile-roles.jpg"
                 topRight={<Badge variant="amber">Pending</Badge>}
                 visual={
-                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-border bg-muted/60 text-muted-foreground">
-                    <MailCheck className="h-7 w-7" />
+                  <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-border bg-surface/75 text-muted-foreground backdrop-blur-md dark:bg-[#15121F]/65">
+                    <MailCheck className="h-6 w-6" />
                   </div>
                 }
                 footer={
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
                     <div>
-                      <p className="font-heading text-sm font-semibold text-foreground truncate">
+                      <p className="font-heading text-sm font-bold text-foreground truncate">
                         {inv.fullName}
                       </p>
                       <p className="text-[11px] text-muted-foreground truncate">{inv.email}</p>
-                      <p className="text-[10px] text-muted-foreground">
-                        {ROLE_META[inv.roleKey]?.label} · {formatRelativeTime(inv.createdAt)}
-                      </p>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <Button
                         size="sm"
                         variant="outline"
-                        className="flex-1 text-[11px]"
+                        className="h-7 flex-1 text-[11px]"
                         onClick={() => {
                           const url = `${window.location.origin}/auth/setup-password?token=${inv.inviteToken}`;
                           void navigator.clipboard.writeText(url);
@@ -401,11 +422,12 @@ export function RoleAssignmentGallery({
                         }}
                       >
                         <Copy className="mr-1 h-3 w-3" />
-                        Copy Link
+                        Copy
                       </Button>
                       <Button
                         size="sm"
                         variant="ghost"
+                        className="h-7 px-2"
                         onClick={() => void revokeInvite(inv.id)}
                         title="Revoke invitation"
                       >
@@ -419,6 +441,14 @@ export function RoleAssignmentGallery({
           </div>
         </div>
       )}
+
+      {/* Team Roster — Active Status & Assigned Responsibilities (inside Role Assignment opened from Art Director profile) */}
+      <TeamMappingDashboard
+        profiles={profiles}
+        projects={projects}
+        invitations={invitations}
+        activityLogs={activityLogs}
+      />
 
       {/* Invite Member Modal */}
       <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
@@ -470,11 +500,10 @@ export function RoleAssignmentGallery({
                         key={dk}
                         type="button"
                         onClick={() => toggleDept(dk, departmentKeys, setDepartmentKeys)}
-                        className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                          active
+                        className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${active
                             ? "border-[#3E346F] bg-[#3E346F] text-white"
                             : "border-border bg-muted/40 text-muted-foreground"
-                        }`}
+                          }`}
                       >
                         {DEPARTMENT_META[dk].label}
                       </button>
@@ -542,16 +571,40 @@ export function RoleAssignmentGallery({
               layoutId={`member-tile-${editingUser.id}`}
               transition={LIVING_SPRING}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-lg rounded-3xl border border-border bg-surface p-6 shadow-2xl"
+              className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-3xl border border-border bg-surface p-6 shadow-2xl"
             >
               <div className="mb-5 flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <Avatar name={editingUser.fullName} src={editingUser.avatarUrl} size="md" />
+                  <div className="relative">
+                    <Avatar name={editingUser.fullName} src={editingUser.avatarUrl} size="md" />
+                    <span
+                      className={cn(
+                        "absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-surface",
+                        editingUser.isActive && editingUser.isApproved
+                          ? "bg-emerald-500"
+                          : "bg-rose-500"
+                      )}
+                    />
+                  </div>
                   <div>
-                    <h2 className="font-heading text-lg font-bold text-foreground">
-                      {editingUser.fullName}
-                    </h2>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h2 className="font-heading text-lg font-bold text-foreground">
+                        {editingUser.fullName}
+                      </h2>
+                      <Badge variant={editingUser.isActive && editingUser.isApproved ? "lime" : "danger"}>
+                        {editingUser.isActive
+                          ? editingUser.isApproved
+                            ? "Active"
+                            : "Unapproved"
+                          : "Inactive"}
+                      </Badge>
+                    </div>
                     <p className="text-xs text-muted-foreground">{editingUser.email}</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {editingUser.lastLoginAt
+                        ? `Last sign-in ${formatRelativeTime(editingUser.lastLoginAt)} (${formatDateTime(editingUser.lastLoginAt)})`
+                        : `Joined ${formatRelativeTime(editingUser.createdAt)} · Never signed in`}
+                    </p>
                   </div>
                 </div>
                 <button
@@ -563,6 +616,79 @@ export function RoleAssignmentGallery({
                   <X className="h-4 w-4" />
                 </button>
               </div>
+
+              {/* Member Active Status & Assigned Responsibilities Summary inside Profile */}
+              {(() => {
+                const owned = projects.filter(
+                  (p) =>
+                    p.ownerId === editingUser.id ||
+                    (!p.ownerId && p.ownerNameFallback === editingUser.fullName)
+                );
+                const collab = projects.filter(
+                  (p) => p.ownerId !== editingUser.id && p.collaboratorIds.includes(editingUser.id)
+                );
+                return (
+                  <div className="mb-5 space-y-2 rounded-2xl border border-border/80 bg-muted/30 p-3.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        Assigned Responsibilities ({owned.length} owned
+                        {collab.length > 0 ? ` · ${collab.length} collaborating` : ""})
+                      </p>
+                    </div>
+                    {owned.length === 0 && collab.length === 0 ? (
+                      <p className="text-[11px] text-muted-foreground">
+                        No projects currently claimed or assigned to this member.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {owned.map((p) => {
+                          const assigner =
+                            p.responsibleArtDirector ??
+                            (p.createdBy ? profiles.find((u) => u.id === p.createdBy) ?? null : null);
+                          const isDone =
+                            p.status === "completed" || p.status === "internally_approved";
+                          const dl = getDeadlineMeta(p.deadline ?? p.client?.deadline, isDone);
+                          const st = PROJECT_STATUS_META[p.status];
+                          return (
+                            <Link
+                              key={p.id}
+                              href={`/projects/${p.id}`}
+                              onClick={() => setEditingUserId(null)}
+                              className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-surface/85 px-3 py-2 transition-colors hover:border-[#592CE5]/45"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-semibold text-foreground truncate">
+                                    {p.client?.businessName || p.title}
+                                  </span>
+                                  <Badge variant={st?.tone ?? "indigo"}>
+                                    {st?.label ?? p.status}
+                                  </Badge>
+                                  <span className="text-[10px] font-semibold text-muted-foreground">
+                                    {p.progress}%
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-muted-foreground">
+                                  <span>Assigned by: {assigner?.fullName ?? "Art Director"}</span>
+                                  {p.claimedAt && (
+                                    <span>· Claimed {formatRelativeTime(p.claimedAt)}</span>
+                                  )}
+                                  {dl && (
+                                    <span className="inline-flex items-center gap-0.5 font-medium">
+                                      · <CalendarClock className="h-2.5 w-2.5" /> {dl.shortLabel}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <form onSubmit={handleSaveEdit} className="space-y-4 text-xs">
                 <div>
@@ -587,11 +713,10 @@ export function RoleAssignmentGallery({
                             key={dk}
                             type="button"
                             onClick={() => toggleDept(dk, editDepts, setEditDepts)}
-                            className={`rounded-full border px-3 py-1 text-xs font-medium ${
-                              active
+                            className={`rounded-full border px-3 py-1 text-xs font-medium ${active
                                 ? "border-[#3E346F] bg-[#3E346F] text-white"
                                 : "border-border bg-muted/40 text-muted-foreground"
-                            }`}
+                              }`}
                           >
                             {DEPARTMENT_META[dk].label}
                           </button>
@@ -680,7 +805,7 @@ export function RoleAssignmentGallery({
 
 export function RoleAssignmentClient({ initial }: { initial: WorkspaceSnapshot }) {
   const { snapshot, refresh } = useWorkspaceSnapshot(initial);
-  const { currentUser, mode, profiles, invitations, notifications } = snapshot;
+  const { currentUser, mode, profiles, invitations, projects, activityLogs, notifications } = snapshot;
 
   return (
     <AppShell
@@ -695,6 +820,8 @@ export function RoleAssignmentClient({ initial }: { initial: WorkspaceSnapshot }
         currentUser={currentUser}
         profiles={profiles}
         invitations={invitations}
+        projects={projects}
+        activityLogs={activityLogs}
         refresh={refresh}
       />
     </AppShell>

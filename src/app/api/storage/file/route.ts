@@ -1,20 +1,28 @@
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth/guards";
+import { authorizeStoragePathForClientReviewToken } from "@/lib/data/client-review";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 const ALLOWED_BUCKETS = new Set(["brand-assets", "project-assets", "deliverables"]);
 
 export async function GET(request: Request) {
-  const auth = await requireApiUser(["art_director", "team_member"]);
-  if (!auth.ok) return auth.response;
-
   const { searchParams } = new URL(request.url);
   const bucket = searchParams.get("bucket") ?? "";
   const path = searchParams.get("path") ?? "";
+  const reviewToken = searchParams.get("reviewToken") ?? "";
 
   if (!ALLOWED_BUCKETS.has(bucket) || !path || path.includes("..")) {
     return NextResponse.json({ error: "Invalid storage location" }, { status: 400 });
+  }
+
+  let authorized = false;
+  if (reviewToken) {
+    authorized = await authorizeStoragePathForClientReviewToken(reviewToken, bucket, path);
+  }
+  if (!authorized) {
+    const auth = await requireApiUser(["art_director", "team_member"]);
+    if (!auth.ok) return auth.response;
   }
 
   const supabase = createSupabaseAdminClient() ?? (await createSupabaseServerClient());
@@ -32,4 +40,3 @@ export async function GET(request: Request) {
 
   return NextResponse.redirect(data.signedUrl, { status: 307 });
 }
-

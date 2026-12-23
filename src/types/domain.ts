@@ -426,8 +426,35 @@ export interface WorkspaceSnapshot {
   activityLogs: ActivityLog[];
 }
 
+export interface ClientReviewDeliverable {
+  id: string;
+  title: string;
+  description: string;
+  status: DeliverableStatus;
+  updatedAt: string;
+  versionNumber: number;
+  fileUrl: string | null;
+  externalUrl: string | null;
+  notes: string;
+}
+
+export interface ClientReviewBundle {
+  projectId: string;
+  projectTitle: string;
+  businessName: string;
+  brandLogoUrl: string | null;
+  status: ProjectStatus;
+  deliverables: ClientReviewDeliverable[];
+  latestClientDecision?: {
+    decision: "approved" | "revision_required";
+    notes: string;
+    createdAt: string;
+  } | null;
+}
+
 export interface ProjectDetailSnapshot {
   project: EnrichedProject;
+  clientApprovalUrl?: string | null;
   tasks: TaskItem[];
   assets: AssetItem[];
   prompts: PromptRecord[];
@@ -501,3 +528,88 @@ export const PROJECT_STATUS_META: Record<
   client_approved: { label: "Approved", tone: "lime" },
   completed: { label: "Completed", tone: "lime" },
 };
+
+export type CanvasNodeKind = "sticky" | "idea" | "text" | "frame" | "image";
+
+export type CanvasStrokeTool = "pen" | "highlighter" | "arrow" | "rect" | "circle";
+
+export interface CanvasPoint {
+  x: number;
+  y: number;
+}
+
+export interface CanvasBoardNode {
+  id: string;
+  kind: CanvasNodeKind;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  title?: string;
+  text: string;
+  color: string;
+  tag?: string;
+  imageUrl?: string;
+  isAiGenerated?: boolean;
+  sourceNodeIds?: string[];
+  createdByName?: string;
+  updatedAt?: string;
+}
+
+export type PromptAgentAction =
+  | "generate_ideas"
+  | "image_prompt"
+  | "video_prompt"
+  | "storyboard"
+  | "website_prompt"
+  | "campaign_strategy"
+  | "improve_prompt"
+  | "analyze_canvas"
+  | "custom";
+
+export type PromptAgentContextMode = "entire_canvas" | "selected_nodes";
+
+export interface PromptAgentContextSummary {
+  mode: PromptAgentContextMode;
+  nodeCount: number;
+  strokeCount: number;
+  connectionCount: number;
+  analyzedImageCount: number;
+  unavailableAttachmentCount: number;
+  promptCount: number;
+  briefIncluded: boolean;
+}
+
+export interface PromptAgentResponseMeta {
+  suggestedTitle: string;
+  suggestedTool: string;
+  suggestedModel: string;
+  referencedNodeIds: string[];
+  contextSummary?: PromptAgentContextSummary;
+}
+
+export interface CanvasStroke {
+  id: string;
+  tool: CanvasStrokeTool;
+  points: CanvasPoint[];
+  color: string;
+  width: number;
+  createdByName?: string;
+  createdAt?: string;
+}
+
+export interface CanvasViewport {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+export interface ProjectCanvasBoard {
+  projectId: string;
+  nodes: CanvasBoardNode[];
+  strokes: CanvasStroke[];
+  viewport: CanvasViewport;
+  updatedAt: string | null;
+  updatedBy: string | null;
+  updatedByName: string | null;
+}

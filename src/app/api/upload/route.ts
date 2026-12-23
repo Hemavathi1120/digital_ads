@@ -2,7 +2,10 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth/guards";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+
+const ALLOWED_BUCKETS = new Set(["brand-assets", "project-assets", "deliverables"]);
 
 export async function POST(request: Request) {
   const auth = await requireApiUser(["art_director", "team_member"]);
@@ -11,13 +14,14 @@ export async function POST(request: Request) {
   try {
     const formData = await request.formData();
     const file = formData.get("file");
-    const bucket = String(formData.get("bucket") || "project-assets");
+    const rawBucket = String(formData.get("bucket") || "project-assets");
+    const bucket = ALLOWED_BUCKETS.has(rawBucket) ? rawBucket : "project-assets";
 
     if (!(file instanceof File)) {
       return NextResponse.json({ error: "No file uploaded" }, { status: 400 });
     }
-    if (file.size > 20 * 1024 * 1024) {
-      return NextResponse.json({ error: "File exceeds 20 MB upload limit" }, { status: 400 });
+    if (file.size > 250 * 1024 * 1024) {
+      return NextResponse.json({ error: "File exceeds 250 MB upload limit" }, { status: 400 });
     }
 
     const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME;
@@ -62,7 +66,7 @@ export async function POST(request: Request) {
     const storagePath = `${auth.user.id}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${safeName}`;
 
     if (isSupabaseConfigured()) {
-      const supabase = await createSupabaseServerClient();
+      const supabase = createSupabaseAdminClient() ?? (await createSupabaseServerClient());
       if (!supabase) {
         return NextResponse.json({ error: "Supabase unavailable" }, { status: 500 });
       }

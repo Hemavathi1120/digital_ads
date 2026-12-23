@@ -4,6 +4,7 @@ import React, { useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
+  ArrowRight,
   Plus,
   Search,
   Upload,
@@ -16,6 +17,8 @@ import {
   Briefcase,
   Trash2,
   CalendarClock,
+  Loader2,
+  X,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProjectTileCard } from "@/components/projects/ProjectTileCard";
@@ -50,7 +53,8 @@ import {
 } from "@/components/ui/dialog";
 import { useAppContext } from "@/components/providers/AppProviders";
 import { useWorkspaceSnapshot } from "@/lib/hooks/useWorkspaceSnapshot";
-import { cn, getDeadlineMeta } from "@/lib/utils";
+import { uploadWorkspaceFile } from "@/lib/upload-client";
+import { cn, generateClientId, getDeadlineMeta, isImageMediaUrl } from "@/lib/utils";
 import {
   AssetItem,
   ClientFileRef,
@@ -93,7 +97,7 @@ export function ArtDirectorProjectsClient({
   const searchParams = useSearchParams();
   const { toast } = useAppContext();
   const { snapshot, refresh } = useWorkspaceSnapshot(initial);
-  const { currentUser, mode, projects, clients, profiles, invitations, notifications } = snapshot;
+  const { currentUser, mode, projects, clients, profiles, invitations, notifications, activityLogs } = snapshot;
 
   const viewParam = searchParams.get("view");
   const activeView: "projects" | "users" =
@@ -148,7 +152,16 @@ export function ArtDirectorProjectsClient({
   const [clientToDelete, setClientToDelete] = useState<EnrichedClient | null>(null);
   const [createMode, setCreateMode] = useState<"new" | "repeat">("new");
   const [submitting, setSubmitting] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [uploadingCount, setUploadingCount] = useState(0);
+  const uploading = uploadingCount > 0;
+  const [pendingClientLogoPreview, setPendingClientLogoPreview] = useState<string | null>(null);
+  const [pendingLogoPreview, setPendingLogoPreview] = useState<string | null>(null);
+  const [pendingBrandPreviews, setPendingBrandPreviews] = useState<
+    Array<{ id: string; name: string; previewUrl: string; isImage: boolean }>
+  >([]);
+  const [pendingRefPreviews, setPendingRefPreviews] = useState<
+    Array<{ id: string; name: string; previewUrl: string; isImage: boolean }>
+  >([]);
 
   // New Client & Project fields
   const [businessName, setBusinessName] = useState("");
@@ -251,25 +264,27 @@ export function ArtDirectorProjectsClient({
   }, [clients, projects, search, filter]);
 
   async function uploadFile(file: File, target: "logo" | "brand" | "reference") {
-    setUploading(true);
+    const isImg = isImageMediaUrl(null, file.type) || isImageMediaUrl(file.name);
+    const localUrl = isImg ? URL.createObjectURL(file) : "";
+    const pendingId = generateClientId();
+    if (target === "logo" && localUrl) {
+      setPendingLogoPreview(localUrl);
+    } else if (target === "brand") {
+      setPendingBrandPreviews((prev) => [
+        ...prev,
+        { id: pendingId, name: file.name, previewUrl: localUrl, isImage: isImg },
+      ]);
+    } else if (target === "reference") {
+      setPendingRefPreviews((prev) => [
+        ...prev,
+        { id: pendingId, name: file.name, previewUrl: localUrl, isImage: isImg },
+      ]);
+    }
+    setUploadingCount((c) => c + 1);
     try {
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("bucket", "brand-assets");
-      const res = await fetch("/api/upload", { method: "POST", body: formData });
-      const data = (await res.json()) as {
-        url?: string;
-        storagePath?: string | null;
-        mimeType?: string;
-        size?: number;
-        error?: string;
-      };
-      if (!res.ok || !data.url) {
-        toast({ title: "Upload failed", description: data.error ?? "Unable to upload file", variant: "error" });
-        return;
-      }
+      const data = await uploadWorkspaceFile(file, "brand-assets");
       const ref: ClientFileRef = {
-        id: crypto.randomUUID(),
+        id: generateClientId(),
         name: file.name,
         url: data.url,
         type: data.mimeType ?? file.type ?? "application/octet-stream",
@@ -283,30 +298,35 @@ export function ArtDirectorProjectsClient({
         setReferenceFiles((prev) => [...prev, ref]);
       }
       toast({ title: "Uploaded", description: `${file.name} attached.`, variant: "success" });
+    } catch (err) {
+      toast({
+        title: "Upload failed",
+        description: err instanceof Error ? err.message : "Unable to upload file",
+        variant: "error",
+      });
     } finally {
-      setUploading(false);
+      if (target === "logo") {
+        setPendingLogoPreview(null);
+      } else if (target === "brand") {
+        setPendingBrandPreviews((prev) => prev.filter((item) => item.id !== pendingId));
+      } else {
+        setPendingRefPreviews((prev) => prev.filter((item) => item.id !== pendingId));
+      }
+      if (localUrl) URL.revokeObjectURL(localUrl);
+      setUploadingCount((c) => Math.max(0, c - 1));
     }
   }
 
   async function updateClientProfilePicture(clientId: string, file: File | null) {
-    setUploading(true);
+    const isImg = Boolean(file && (isImageMediaUrl(null, file.type) || isImageMediaUrl(file.name)));
+    const localUrl = file && isImg ? URL.createObjectURL(file) : null;
+    if (localUrl) setPendingClientLogoPreview(localUrl);
+    setUploadingCount((c) => c + 1);
     try {
       let nextLogoUrl: string | null = null;
       if (file) {
-        const formData = new FormData();
-        formData.append("file", file);
-        formData.append("bucket", "brand-assets");
-        const upRes = await fetch("/api/upload", { method: "POST", body: formData });
-        const upData = (await upRes.json()) as { url?: string; error?: string };
-        if (!upRes.ok || !upData.url) {
-          toast({
-            title: "Upload failed",
-            description: upData.error ?? "Unable to upload profile picture",
-            variant: "error",
-          });
-          return;
-        }
-        nextLogoUrl = upData.url;
+        const uploaded = await uploadWorkspaceFile(file, "brand-assets");
+        nextLogoUrl = uploaded.url;
       }
 
       const res = await fetch("/api/clients", {
@@ -328,12 +348,23 @@ export function ArtDirectorProjectsClient({
         variant: "success",
       });
       await refresh();
+    } catch (err) {
+      toast({
+        title: "Upload failed",
+        description: err instanceof Error ? err.message : "Unable to upload profile picture",
+        variant: "error",
+      });
     } finally {
-      setUploading(false);
+      setPendingClientLogoPreview(null);
+      if (localUrl) URL.revokeObjectURL(localUrl);
+      setUploadingCount((c) => Math.max(0, c - 1));
     }
   }
 
   function resetModal() {
+    setPendingLogoPreview(null);
+    setPendingBrandPreviews([]);
+    setPendingRefPreviews([]);
     setBusinessName("");
     setContactPerson("");
     setEmail("");
@@ -717,13 +748,20 @@ export function ArtDirectorProjectsClient({
               <div className="rounded-[24px] border border-border/85 bg-surface/85 p-5 shadow-sm ring-1 ring-inset ring-white/40 backdrop-blur-xl dark:bg-[#171324]/85 dark:ring-white/6">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
                   <div className="flex items-center gap-3">
-                    {selectedClient.logoUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={selectedClient.logoUrl}
-                        alt={selectedClient.businessName}
-                        className="h-11 w-11 shrink-0 rounded-2xl border border-border object-cover shadow-2xs"
-                      />
+                    {pendingClientLogoPreview || selectedClient.logoUrl ? (
+                      <div className="relative h-11 w-11 shrink-0">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={pendingClientLogoPreview || selectedClient.logoUrl || ""}
+                          alt={selectedClient.businessName}
+                          className="h-11 w-11 rounded-2xl border border-border object-cover shadow-2xs"
+                        />
+                        {pendingClientLogoPreview && (
+                          <div className="absolute inset-0 flex items-center justify-center rounded-2xl bg-black/45">
+                            <Loader2 className="h-4 w-4 animate-spin text-white" />
+                          </div>
+                        )}
+                      </div>
                     ) : (
                       <Avatar name={selectedClient.businessName} size="md" />
                     )}
@@ -814,7 +852,7 @@ export function ArtDirectorProjectsClient({
                   variants={TILE_STAGGER_CONTAINER}
                   initial="hidden"
                   animate="show"
-                  className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+                  className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
                 >
                   {filteredClients.map((c) => {
                     const clientProjs = projects.filter((p) => p.clientId === c.id);
@@ -849,35 +887,37 @@ export function ArtDirectorProjectsClient({
                             />
                           }
                           topRight={
-                            <Badge variant={accent === "lime" ? "lime" : accent === "amber" ? "amber" : "indigo"}>
+                            <Badge variant={accent === "lime" ? "lime" : accent === "amber" ? "amber" : "indigo"} className="backdrop-blur-md">
                               {clientProjs.length} {clientProjs.length === 1 ? "Project" : "Projects"}
                             </Badge>
                           }
                           visual={
-                            <div className="flex flex-col items-center justify-center gap-3">
-                              {c.logoUrl ? (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img
-                                  src={c.logoUrl}
-                                  alt={c.businessName}
-                                  className="h-20 w-20 rounded-2xl border border-border bg-surface/90 object-cover shadow-md"
-                                />
-                              ) : (
-                                <Avatar name={c.businessName} size="lg" />
-                              )}
-                              <PreferredTrackBadges departmentKeys={clientDeptKeys} />
-                            </div>
+                            c.logoUrl ? (
+                              <div className="h-full w-full" aria-hidden />
+                            ) : (
+                              <Avatar
+                                name={c.businessName}
+                                size="lg"
+                                className="h-16 w-16 shadow-md transition-transform duration-300 group-hover:scale-105"
+                              />
+                            )
                           }
                           footer={
-                            <div className="space-y-1">
-                              <h3 className="font-heading text-base font-semibold text-foreground line-clamp-2">
-                                {c.businessName}
-                              </h3>
-                              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                                <span className="truncate">{c.contactPerson}</span>
-                                <span className="shrink-0 font-medium">
-                                  {isDraft ? "Draft" : `${completedCount}/${clientProjs.length} Done`}
+                            <div className="space-y-1.5">
+                              {clientDeptKeys.length > 0 && (
+                                <PreferredTrackBadges departmentKeys={clientDeptKeys} />
+                              )}
+                              <div className="flex items-baseline justify-between gap-2">
+                                <h3 className="font-heading text-base font-bold tracking-tight text-foreground line-clamp-1">
+                                  {c.businessName}
+                                </h3>
+                                <span className="shrink-0 text-[11px] font-medium text-muted-foreground">
+                                  {isDraft ? "Draft" : `${completedCount}/${clientProjs.length}`}
                                 </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                                <span className="truncate">{c.contactPerson}</span>
+                                <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-foreground" />
                               </div>
                             </div>
                           }
@@ -903,7 +943,7 @@ export function ArtDirectorProjectsClient({
                 variants={TILE_STAGGER_CONTAINER}
                 initial="hidden"
                 animate="show"
-                className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+                className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
               >
                 {filteredProjects.map((project) => (
                   <ProjectTileCard
@@ -926,6 +966,8 @@ export function ArtDirectorProjectsClient({
               currentUser={currentUser}
               profiles={profiles}
               invitations={invitations}
+              projects={projects}
+              activityLogs={activityLogs}
               refresh={refresh}
             />
           </motion.div>
@@ -1048,13 +1090,20 @@ export function ArtDirectorProjectsClient({
                   <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
                     <div className="flex items-center justify-between gap-3 rounded-2xl border border-dashed border-border bg-surface/60 p-3">
                       <div className="flex min-w-0 items-center gap-2.5">
-                        {logoUrl ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={logoUrl}
-                            alt={businessName || "Client Profile"}
-                            className="h-10 w-10 shrink-0 rounded-xl border border-border object-cover"
-                          />
+                        {pendingLogoPreview || logoUrl ? (
+                          <div className="relative h-10 w-10 shrink-0">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={pendingLogoPreview || logoUrl || ""}
+                              alt={businessName || "Client Profile"}
+                              className="h-10 w-10 rounded-xl border border-border object-cover"
+                            />
+                            {pendingLogoPreview && (
+                              <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-black/45">
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-white" />
+                              </div>
+                            )}
+                          </div>
                         ) : (
                           <Avatar name={businessName || "Client"} size="sm" />
                         )}
@@ -1063,7 +1112,11 @@ export function ArtDirectorProjectsClient({
                             Client Profile Picture
                           </p>
                           <p className="truncate text-[10px] text-muted-foreground">
-                            {logoUrl ? "Picture ready" : "Brand logo / avatar"}
+                            {pendingLogoPreview
+                              ? "Uploading..."
+                              : logoUrl
+                              ? "Picture ready"
+                              : "Brand logo / avatar"}
                           </p>
                         </div>
                       </div>
@@ -1094,20 +1147,78 @@ export function ArtDirectorProjectsClient({
                       </div>
                     </div>
 
-                    <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface/60 p-3 text-center hover:bg-muted/40">
-                      <ImageIcon className="mb-1 h-4 w-4 text-muted-foreground" />
-                      <span className="font-medium">Brand Assets ({brandAssets.length})</span>
-                      <input
-                        type="file"
-                        multiple
-                        className="hidden"
-                        disabled={uploading}
-                        onChange={(e) => {
-                          const files = Array.from(e.target.files ?? []);
-                          files.forEach((f) => void uploadFile(f, "brand"));
-                        }}
-                      />
-                    </label>
+                    <div className="space-y-2">
+                      <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface/60 p-3 text-center hover:bg-muted/40">
+                        <ImageIcon className="mb-1 h-4 w-4 text-muted-foreground" />
+                        <span className="font-medium">Brand Assets ({brandAssets.length})</span>
+                        <input
+                          type="file"
+                          multiple
+                          className="hidden"
+                          onChange={(e) => {
+                            const files = Array.from(e.target.files ?? []);
+                            files.forEach((f) => void uploadFile(f, "brand"));
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                      {(pendingBrandPreviews.length > 0 || brandAssets.length > 0) && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {pendingBrandPreviews.map((item) => (
+                            <div
+                              key={item.id}
+                              title={`Uploading ${item.name}`}
+                              className="relative h-10 w-10 overflow-hidden rounded-lg border border-border bg-muted/60"
+                            >
+                              {item.isImage && item.previewUrl ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={item.previewUrl}
+                                  alt={item.name}
+                                  className="h-full w-full object-cover opacity-75"
+                                />
+                              ) : (
+                                <FileText className="m-auto h-4 w-4 text-muted-foreground" />
+                              )}
+                              <div className="absolute inset-0 flex items-center justify-center bg-black/40">
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-white" />
+                              </div>
+                            </div>
+                          ))}
+                          {brandAssets.map((ref) => (
+                            <div
+                              key={ref.id}
+                              title={ref.name}
+                              className="group/thumb relative flex h-10 items-center gap-1 overflow-hidden rounded-lg border border-border bg-surface/80"
+                            >
+                              {isImageMediaUrl(ref.url, ref.type) ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={ref.url}
+                                  alt={ref.name}
+                                  className="h-10 w-10 object-cover"
+                                />
+                              ) : (
+                                <div className="flex max-w-[96px] items-center gap-1 px-2 text-[10px]">
+                                  <FileText className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                  <span className="truncate">{ref.name}</span>
+                                </div>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBrandAssets((prev) => prev.filter((item) => item.id !== ref.id))
+                                }
+                                className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-black/70 text-white opacity-0 transition-opacity group-hover/thumb:opacity-100 cursor-pointer"
+                                title="Remove"
+                              >
+                                <X className="h-2.5 w-2.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -1170,20 +1281,80 @@ export function ArtDirectorProjectsClient({
                     onChange={setPreferredDepartments}
                   />
 
-                  <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface/60 p-3 text-center hover:bg-muted/40">
-                    <FileText className="mb-1 h-4 w-4 text-muted-foreground" />
-                    <span className="font-medium">Reference Files ({referenceFiles.length})</span>
-                    <input
-                      type="file"
-                      multiple
-                      className="hidden"
-                      disabled={uploading}
-                      onChange={(e) => {
-                        const files = Array.from(e.target.files ?? []);
-                        files.forEach((f) => void uploadFile(f, "reference"));
-                      }}
-                    />
-                  </label>
+                  <div className="space-y-2">
+                    <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface/60 p-3 text-center hover:bg-muted/40">
+                      <FileText className="mb-1 h-4 w-4 text-muted-foreground" />
+                      <span className="font-medium">Reference Files ({referenceFiles.length})</span>
+                      <input
+                        type="file"
+                        multiple
+                        className="hidden"
+                        onChange={(e) => {
+                          const files = Array.from(e.target.files ?? []);
+                          files.forEach((f) => void uploadFile(f, "reference"));
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                    {(pendingRefPreviews.length > 0 || referenceFiles.length > 0) && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {pendingRefPreviews.map((item) => (
+                          <div
+                            key={item.id}
+                            title={`Uploading ${item.name}`}
+                            className="relative h-10 w-10 overflow-hidden rounded-lg border border-border bg-muted/60"
+                          >
+                            {item.isImage && item.previewUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={item.previewUrl}
+                                alt={item.name}
+                                className="h-full w-full object-cover opacity-75"
+                              />
+                            ) : (
+                              <FileText className="m-auto h-4 w-4 text-muted-foreground" />
+                            )}
+                            <div className="absolute inset-0 flex items-center justify-center bg-black/40">
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-white" />
+                            </div>
+                          </div>
+                        ))}
+                        {referenceFiles.map((ref) => (
+                          <div
+                            key={ref.id}
+                            title={ref.name}
+                            className="group/thumb relative flex h-10 items-center gap-1 overflow-hidden rounded-lg border border-border bg-surface/80"
+                          >
+                            {isImageMediaUrl(ref.url, ref.type) ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={ref.url}
+                                alt={ref.name}
+                                className="h-10 w-10 object-cover"
+                              />
+                            ) : (
+                              <div className="flex max-w-[96px] items-center gap-1 px-2 text-[10px]">
+                                <FileText className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                <span className="truncate">{ref.name}</span>
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setReferenceFiles((prev) =>
+                                  prev.filter((item) => item.id !== ref.id)
+                                )
+                              }
+                              className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-black/70 text-white opacity-0 transition-opacity group-hover/thumb:opacity-100 cursor-pointer"
+                              title="Remove"
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
 
