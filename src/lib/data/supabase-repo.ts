@@ -768,6 +768,7 @@ export async function supabaseInviteUser(
   input: {
     email: string;
     fullName: string;
+    avatarUrl?: string | null;
     roleKey: RoleKey;
     departmentKey: DepartmentKey | null;
     departmentKeys?: DepartmentKey[];
@@ -827,6 +828,7 @@ export async function supabaseInviteUser(
     id: userId,
     email: normalizedEmail,
     full_name: input.fullName.trim(),
+    avatar_url: input.avatarUrl ?? null,
     role_key: input.roleKey,
     department_key: depts[0] ?? null,
     is_approved: true,

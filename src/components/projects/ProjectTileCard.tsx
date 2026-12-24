@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { TileDeleteButton } from "@/components/projects/DeleteProjectDialog";
 import { PreferredTrackBadges } from "@/components/projects/PreferredTrackPicker";
 import { VerticalTile, TILE_STAGGER_ITEM } from "@/components/tiles/VerticalTile";
+import { notifyRouteHint } from "@/lib/navigation/routeTransitionStore";
 import { cn, getDeadlineMeta } from "@/lib/utils";
 import { EnrichedProject, PROJECT_STATUS_META } from "@/types/domain";
 
@@ -23,16 +24,22 @@ interface ProjectTileCardProps {
 export function ProjectTileCard({
   project,
   currentUserId,
-  layoutPrefix = "tile",
   projectHrefQuery = "",
   onDelete,
 }: ProjectTileCardProps) {
   const router = useRouter();
   const brandName = project.client?.businessName || project.title;
   const isDraft = project.publicationStatus === "draft";
-  const isCompleted = project.status === "completed" || project.status === "internally_approved";
+  const isCompleted = project.status === "completed";
+  const isApprovedStage =
+    project.status === "internally_approved" ||
+    project.status === "sent_to_client" ||
+    project.status === "client_approved";
   const isRevision = project.status === "revision_required";
-  const deadlineMeta = getDeadlineMeta(project.deadline ?? project.client?.deadline, isCompleted);
+  const deadlineMeta = getDeadlineMeta(
+    project.deadline ?? project.client?.deadline,
+    isCompleted || isApprovedStage
+  );
   const isAvailable =
     !isDraft &&
     !project.ownerId &&
@@ -41,7 +48,7 @@ export function ProjectTileCard({
 
   const hasClaimRecord = Boolean(project.ownerId || project.ownerNameFallback);
   const completedFallbackWorker =
-    !hasClaimRecord && isCompleted
+    !hasClaimRecord && (isCompleted || isApprovedStage)
       ? project.collaborators[0] ?? project.responsibleArtDirector ?? null
       : null;
   const activeWorker = project.owner ?? completedFallbackWorker;
@@ -74,14 +81,41 @@ export function ProjectTileCard({
 
   const badgeTone: "neutral" | "indigo" | "lime" | "amber" = isDraft || isAvailable
     ? "neutral"
-    : isCompleted
+    : isCompleted || isApprovedStage
       ? "lime"
       : isRevision
         ? "amber"
         : "indigo";
 
-  const accent = isCompleted ? "lime" : isRevision ? "amber" : isAvailable || isDraft ? "neutral" : "indigo";
-  const progressClamped = Math.min(100, Math.max(0, project.progress));
+  const accent = isCompleted
+    ? "lime"
+    : isRevision
+      ? "amber"
+      : isAvailable || isDraft
+        ? "neutral"
+        : "indigo";
+  const progressClamped = Math.min(100, Math.max(0, isCompleted ? 100 : project.progress));
+  const tunnelStageIdx = isDraft
+    ? -1
+    : isCompleted
+      ? 5
+      : isApprovedStage
+        ? 4
+        : project.status === "submitted" || project.status === "art_director_review"
+          ? 3
+          : project.status === "in_progress" || isRevision
+            ? 2
+            : project.status === "claimed"
+              ? 1
+              : 0;
+  const miniStages = [
+    { label: "Published", color: "#22C58B" },
+    { label: "Claimed", color: "#0FB5B0" },
+    { label: isRevision ? "Revision" : "In Progress", color: isRevision ? "#F59E0B" : "#0A94C8" },
+    { label: "Under Review", color: "#1371C8" },
+    { label: "Approved", color: "#1D4ED8" },
+    { label: "Completed", color: "#4F46E5" },
+  ];
   const hasClientPhoto = Boolean(project.client?.logoUrl);
 
   const bgImage =
@@ -95,8 +129,9 @@ export function ProjectTileCard({
   return (
     <motion.div variants={TILE_STAGGER_ITEM}>
       <VerticalTile
-        layoutId={`${layoutPrefix}-project-tile-${project.id}`}
+        layoutId={`shared-project-tile-${project.id}`}
         onClick={() => {
+          notifyRouteHint({ kind: "project-open", projectId: project.id });
           try {
             window.sessionStorage.setItem("datai2i:projectReturnProjectId", project.id);
           } catch {
@@ -217,20 +252,53 @@ export function ProjectTileCard({
               <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-foreground" />
             </div>
 
-            <div className="h-[2px] w-full overflow-hidden rounded-full bg-border/50 dark:bg-white/10">
-              <motion.div
-                initial={{ width: 0 }}
-                animate={{ width: `${progressClamped}%` }}
-                transition={{ duration: 0.45, ease: "easeOut" }}
-                className={cn(
-                  "h-full rounded-full",
-                  isCompleted
-                    ? "bg-[#95C91A] dark:bg-[#D5FA73]"
-                    : isRevision
-                      ? "bg-amber-500"
-                      : "bg-[#592CE5] dark:bg-[#EADFFF]"
-                )}
-              />
+            {/* Compact 6-Stage Mini Tunnel Progress Strip Reflecting Live Stage */}
+            <div
+              className="relative flex items-center justify-between pt-0.5"
+              title={`Stage ${tunnelStageIdx >= 0 ? tunnelStageIdx + 1 : 0}/6 · ${statusLabel}`}
+            >
+              <div className="pointer-events-none absolute inset-x-1 top-1/2 h-[2px] -translate-y-1/2 rounded-full bg-border/55 dark:bg-white/12">
+                <motion.div
+                  initial={{ width: 0 }}
+                  animate={{
+                    width: `${tunnelStageIdx <= 0 ? 0 : (tunnelStageIdx / (miniStages.length - 1)) * 100}%`,
+                  }}
+                  transition={{ duration: 0.45, ease: "easeOut" }}
+                  className={cn(
+                    "h-full rounded-full",
+                    isCompleted
+                      ? "bg-gradient-to-r from-[#22C58B] via-[#0A94C8] to-[#95C91A]"
+                      : isRevision
+                        ? "bg-amber-500"
+                        : "bg-gradient-to-r from-[#22C58B] via-[#0A94C8] to-[#592CE5]"
+                  )}
+                />
+              </div>
+              {miniStages.map((st, idx) => {
+                const reached = idx <= tunnelStageIdx;
+                const current = idx === tunnelStageIdx;
+                return (
+                  <span
+                    key={st.label}
+                    title={`0${idx + 1} ${st.label}`}
+                    style={
+                      reached
+                        ? {
+                            backgroundColor: isCompleted && idx === 5 ? "#95C91A" : st.color,
+                            boxShadow: current ? `0 0 8px ${st.color}88` : undefined,
+                          }
+                        : undefined
+                    }
+                    className={cn(
+                      "relative z-10 h-2 w-2 rounded-full border transition-all",
+                      reached
+                        ? "border-white dark:border-[#171324]"
+                        : "border-border/70 bg-surface dark:border-white/20 dark:bg-[#1E1930]",
+                      current && "scale-125"
+                    )}
+                  />
+                );
+              })}
             </div>
           </div>
         }

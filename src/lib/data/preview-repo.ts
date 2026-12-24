@@ -1515,6 +1515,63 @@ export function previewSubmitDeliverable(
   return deliverable;
 }
 
+export function previewDeleteDeliverable(
+  projectId: string,
+  deliverableId: string,
+  user: Profile
+) {
+  const db = getPreviewDb();
+  const project = db.projects.find((p) => p.id === projectId);
+  if (!project) throw new Error("Project not found");
+
+  const idx = db.deliverables.findIndex(
+    (d) => d.id === deliverableId && d.projectId === projectId
+  );
+  if (idx < 0) throw new Error("Deliverable not found");
+  const target = db.deliverables[idx];
+
+  const isCreator = target.createdBy === user.id;
+  if (!isCreator && !canEditProject(user, projectId, target.workItemId)) {
+    throw new Error("Only the creator, project owner, or Art Director can delete this submission");
+  }
+
+  db.deliverables.splice(idx, 1);
+  db.reviews = db.reviews.filter((r) => r.deliverableId !== deliverableId);
+  db.approvals = db.approvals.filter((a) => a.deliverableId !== deliverableId);
+
+  const remaining = db.deliverables.filter((d) => d.projectId === projectId);
+  const ts = new Date().toISOString();
+  if (remaining.length === 0 && project.status !== "completed") {
+    project.status = project.ownerId ? "in_progress" : "available";
+    project.progress = project.ownerId ? 40 : 15;
+    project.blockingReason = null;
+  } else if (remaining.length > 0 && project.status !== "completed") {
+    if (remaining.some((d) => d.status === "client_approved")) {
+      project.status = "client_approved";
+    } else if (remaining.some((d) => d.status === "internally_approved")) {
+      project.status = "internally_approved";
+    } else if (remaining.some((d) => d.status === "revision_required")) {
+      project.status = "revision_required";
+    } else if (remaining.some((d) => d.status === "submitted")) {
+      project.status = "submitted";
+    } else {
+      project.status = "in_progress";
+    }
+  }
+  project.updatedAt = ts;
+  project.lastActivityAt = ts;
+
+  pushActivity(
+    user,
+    "deleted_deliverable",
+    `Deleted submission "${target.title}"`,
+    projectId,
+    project.clientId
+  );
+  emitPreviewChange("deliverable_deleted");
+  return { ok: true };
+}
+
 export function previewReviewDeliverable(
   projectId: string,
   user: Profile,
@@ -1689,6 +1746,50 @@ export function previewAddComment(
   return comment;
 }
 
+export function previewUpdateComment(
+  projectId: string,
+  commentId: string,
+  user: Profile,
+  body: string
+): CommentItem {
+  const db = getPreviewDb();
+  const project = db.projects.find((p) => p.id === projectId);
+  if (!project) throw new Error("Project not found");
+  const client = db.clients.find((c) => c.id === project.clientId);
+  if (!client || !canAccessClient(user, client)) throw new Error("Forbidden");
+
+  const target = db.comments.find((c) => c.id === commentId && c.projectId === projectId);
+  if (!target) throw new Error("Message not found");
+  if (target.authorId !== user.id) throw new Error("You can only edit your own messages");
+
+  target.body = body.trim();
+  emitPreviewChange("comment_updated");
+  return target;
+}
+
+export function previewDeleteComment(
+  projectId: string,
+  commentId: string,
+  user: Profile
+) {
+  const db = getPreviewDb();
+  const project = db.projects.find((p) => p.id === projectId);
+  if (!project) throw new Error("Project not found");
+  const client = db.clients.find((c) => c.id === project.clientId);
+  if (!client || !canAccessClient(user, client)) throw new Error("Forbidden");
+
+  const idx = db.comments.findIndex((c) => c.id === commentId && c.projectId === projectId);
+  if (idx < 0) throw new Error("Message not found");
+  const target = db.comments[idx];
+  if (target.authorId !== user.id && user.roleKey !== "art_director") {
+    throw new Error("Forbidden");
+  }
+
+  db.comments.splice(idx, 1);
+  emitPreviewChange("comment_deleted");
+  return { ok: true };
+}
+
 export function previewCreateReport(
   projectId: string,
   user: Profile,
@@ -1735,6 +1836,7 @@ export function previewSmeInviteUser(
   input: {
     email: string;
     fullName: string;
+    avatarUrl?: string | null;
     roleKey: RoleKey;
     departmentKey: DepartmentKey | null;
     departmentKeys?: DepartmentKey[];
@@ -1789,7 +1891,7 @@ export function previewSmeInviteUser(
       id: crypto.randomUUID(),
       email: normalizedEmail,
       fullName: input.fullName.trim(),
-      avatarUrl: null,
+      avatarUrl: input.avatarUrl ?? null,
       roleKey: input.roleKey,
       departmentKey: depts[0] ?? null,
       departmentKeys: depts,
@@ -1879,6 +1981,7 @@ export function previewSmeUpdateUser(
   actor: Profile,
   userId: string,
   patch: {
+    avatarUrl?: string | null;
     roleKey?: RoleKey;
     departmentKey?: DepartmentKey | null;
     departmentKeys?: DepartmentKey[];
@@ -1904,6 +2007,7 @@ export function previewSmeUpdateUser(
     db.passwords[userId] = hashPassword(pw);
   }
 
+  if (patch.avatarUrl !== undefined) target.avatarUrl = patch.avatarUrl;
   if (patch.roleKey !== undefined) target.roleKey = patch.roleKey;
   if (patch.departmentKeys !== undefined) {
     target.departmentKeys = patch.departmentKeys;

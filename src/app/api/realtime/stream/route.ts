@@ -1,5 +1,7 @@
 import { requireApiUser } from "@/lib/auth/guards";
-import { subscribePreviewChanges } from "@/lib/data/preview-store";
+import { subscribeLiveChanges } from "@/lib/realtime/live-bus";
+
+export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   const auth = await requireApiUser();
@@ -20,8 +22,8 @@ export async function GET(request: Request) {
       };
 
       send({ type: "connected", ts: Date.now() });
-      unsubscribe = subscribePreviewChanges((evt) => send(evt));
-      heartbeat = setInterval(() => send({ type: "ping", ts: Date.now() }), 20_000);
+      unsubscribe = subscribeLiveChanges((evt) => send(evt));
+      heartbeat = setInterval(() => send({ type: "ping", ts: Date.now() }), 15_000);
 
       request.signal.addEventListener("abort", () => {
         if (heartbeat) clearInterval(heartbeat);
@@ -41,9 +43,10 @@ export async function GET(request: Request) {
 
   return new Response(stream, {
     headers: {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache, no-transform",
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-store, no-transform",
       Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
     },
   });
 }

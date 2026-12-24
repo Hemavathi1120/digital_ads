@@ -2,12 +2,13 @@
 
 import React, { useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { motion } from "framer-motion";
+import { motion, AnimatePresence } from "framer-motion";
 import { CalendarClock, FolderKanban, Search } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { ProjectTileCard } from "@/components/projects/ProjectTileCard";
 import { TILE_STAGGER_CONTAINER } from "@/components/tiles/VerticalTile";
 import { Input } from "@/components/ui/input";
+import { EASE_CINEMATIC } from "@/lib/navigation/routeTransitionStore";
 import { useWorkspaceSnapshot } from "@/lib/hooks/useWorkspaceSnapshot";
 import { cn, getDeadlineMeta } from "@/lib/utils";
 import { WorkspaceSnapshot } from "@/types/domain";
@@ -39,7 +40,7 @@ export function TeamProjectsClient({
   function selectTab(next: TeamTabMode) {
     if (next === activeTab) return;
     const url = next === "my" ? "/team?tab=my" : "/team";
-    router.push(url, { scroll: false });
+    router.replace(url, { scroll: false });
   }
 
   const [search, setSearch] = useState("");
@@ -175,43 +176,55 @@ export function TeamProjectsClient({
           </div>
         </motion.section>
 
-        {/* Projects Tile Grid */}
-        {displayedProjects.length === 0 ? (
-          <div className="rounded-3xl border border-dashed border-border bg-surface/50 p-10 text-center">
-            <p className="font-heading text-base font-semibold text-foreground">
-              {search.trim()
-                ? "No matching projects"
-                : isMyTab
-                ? "No tasks claimed yet"
-                : "No published tasks yet"}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {search.trim()
-                ? "Clear your search query to see tasks in this view."
-                : isMyTab
-                ? "Switch to All Tasks in the header and click Take Responsibility inside any available project."
-                : "Published projects created by the Art Director will appear here automatically."}
-            </p>
-          </div>
-        ) : (
-          <motion.div
-            key={`team-grid-${activeTab}`}
-            variants={TILE_STAGGER_CONTAINER}
-            initial="hidden"
-            animate="show"
-            className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
-          >
-            {displayedProjects.map((project) => (
-              <ProjectTileCard
-                key={`${activeTab}-${project.id}`}
-                project={project}
-                currentUserId={currentUser.id}
-                layoutPrefix={activeTab}
-                projectHrefQuery={activeTab === "my" ? "?from=my" : ""}
-              />
-            ))}
-          </motion.div>
-        )}
+        {/* Projects Tile Grid with Smooth Horizontal Tab Swipe */}
+        <div className="relative overflow-x-clip">
+          <AnimatePresence mode="popLayout" initial={false}>
+            <motion.div
+              key={`team-tab-${activeTab}`}
+              initial={{ opacity: 0, x: isMyTab ? 44 : -44 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: isMyTab ? -44 : 44 }}
+              transition={{ duration: 0.34, ease: EASE_CINEMATIC }}
+            >
+              {displayedProjects.length === 0 ? (
+                <div className="rounded-3xl border border-dashed border-border bg-surface/50 p-10 text-center">
+                  <p className="font-heading text-base font-semibold text-foreground">
+                    {search.trim()
+                      ? "No matching projects"
+                      : isMyTab
+                      ? "No tasks claimed yet"
+                      : "No published tasks yet"}
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {search.trim()
+                      ? "Clear your search query to see tasks in this view."
+                      : isMyTab
+                      ? "Switch to All Tasks in the header and click Take Responsibility inside any available project."
+                      : "Published projects created by the Art Director will appear here automatically."}
+                  </p>
+                </div>
+              ) : (
+                <motion.div
+                  key={`team-grid-${activeTab}`}
+                  variants={TILE_STAGGER_CONTAINER}
+                  initial="hidden"
+                  animate="show"
+                  className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
+                >
+                  {displayedProjects.map((project) => (
+                    <ProjectTileCard
+                      key={`${activeTab}-${project.id}`}
+                      project={project}
+                      currentUserId={currentUser.id}
+                      layoutPrefix={activeTab}
+                      projectHrefQuery={activeTab === "my" ? "?from=my" : ""}
+                    />
+                  ))}
+                </motion.div>
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </div>
       </div>
     </AppShell>
   );

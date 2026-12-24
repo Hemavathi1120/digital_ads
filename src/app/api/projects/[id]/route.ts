@@ -3,6 +3,8 @@ import { requireApiUser } from "@/lib/auth/guards";
 import { deleteProjectRecord, getProjectDetail, updateProjectWorkflow } from "@/lib/data/repository";
 import { ClientPublicationStatus, DepartmentKey, ProjectPriority, ProjectStatus } from "@/types/domain";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(
   _request: Request,
   context: { params: Promise<{ id: string }> }
@@ -14,7 +16,11 @@ export async function GET(
   if (!detail) {
     return NextResponse.json({ error: "Project not found or forbidden" }, { status: 404 });
   }
-  return NextResponse.json(detail);
+  return NextResponse.json(detail, {
+    headers: {
+      "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate",
+    },
+  });
 }
 
 export async function PATCH(

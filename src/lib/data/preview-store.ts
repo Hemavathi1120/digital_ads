@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { emitLiveChange } from "@/lib/realtime/live-bus";
 import { createInitialSeedState, PreviewDatabaseState } from "./seed-data";
 
 const globalForPreview = globalThis as unknown as {
@@ -64,8 +65,9 @@ export function subscribePreviewChanges(
   };
 }
 
-export function emitPreviewChange(type: string): void {
+export function emitPreviewChange(type: string, projectId?: string | null): void {
   persistPreviewDb(getPreviewDb());
+  emitLiveChange(type, projectId);
   const listeners = globalForPreview.__datai2iListeners;
   if (!listeners) return;
   const payload = { type, ts: Date.now() };

@@ -1,8 +1,11 @@
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { getClientApprovalPath } from "@/lib/auth/crypto";
+import { emitLiveChange } from "@/lib/realtime/live-bus";
 import {
   previewAcceptInvitation,
   previewAddComment,
+  previewDeleteComment,
+  previewUpdateComment,
   previewClaimClientResponsibility,
   previewClaimProject,
   previewClaimProjectTicket,
@@ -32,6 +35,7 @@ import {
   previewSmeTransferClientOwnership,
   previewSmeUpdateUser,
   previewSubmitDeliverable,
+  previewDeleteDeliverable,
   previewUpdateClient,
   previewUpdateProject,
   previewUpdateTask,
@@ -50,6 +54,8 @@ import {
 } from "./supabase-repo";
 import {
   sbAddComment,
+  sbDeleteComment,
+  sbUpdateComment,
   sbClaimProjectTicket,
   sbClientApproval,
   sbConfigureProjectDepartments,
@@ -70,6 +76,7 @@ import {
   sbSmeUpdateUser,
   sbSmeDeleteUser,
   sbSubmitDeliverable,
+  sbDeleteDeliverable,
   sbUpdateClient,
   sbUpdateProject,
   sbUpdateTask,
@@ -81,6 +88,7 @@ import {
   ClientFileRef,
   ClientPublicationStatus,
   DepartmentKey,
+  NotificationItem,
   Profile,
   ProjectDetailSnapshot,
   ProjectPriority,
@@ -91,6 +99,42 @@ import {
   WorkspaceSnapshot,
 } from "@/types/domain";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+
+async function withLiveEmit<T>(
+  eventType: string,
+  projectId: string | null | undefined,
+  work: Promise<T> | T
+): Promise<T> {
+  const result = await work;
+  emitLiveChange(eventType, projectId);
+  return result;
+}
+
+export async function getNotificationsForUser(user: Profile): Promise<NotificationItem[]> {
+  if (isSupabaseConfigured()) {
+    const supabase = await createSupabaseServerClient();
+    if (!supabase) return [];
+    const { data } = await supabase
+      .from("notifications")
+      .select("*")
+      .eq("user_id", user.id)
+      .order("created_at", { ascending: false })
+      .limit(40);
+    return (data ?? []).map((n) => ({
+      id: String(n.id),
+      userId: String(n.user_id),
+      projectId: (n.project_id as string | null) ?? null,
+      workItemId: (n.work_item_id as string | null) ?? null,
+      title: String(n.title),
+      message: String(n.message),
+      type: n.type as NotificationItem["type"],
+      isRead: Boolean(n.is_read),
+      link: (n.link as string | null) ?? null,
+      createdAt: String(n.created_at),
+    }));
+  }
+  return previewGetWorkspaceSnapshot(user).notifications;
+}
 
 export async function getWorkspaceSnapshot(user: Profile): Promise<WorkspaceSnapshot> {
   if (isSupabaseConfigured()) {
@@ -127,17 +171,23 @@ export async function getProjectDetail(
 }
 
 export async function claimClientResponsibilityAtomic(clientId: string, user: Profile) {
-  if (isSupabaseConfigured()) {
-    return supabaseClaimClientResponsibility(clientId, user);
-  }
-  return previewClaimClientResponsibility(clientId, user);
+  return withLiveEmit(
+    "client_claimed",
+    null,
+    isSupabaseConfigured()
+      ? supabaseClaimClientResponsibility(clientId, user)
+      : previewClaimClientResponsibility(clientId, user)
+  );
 }
 
 export async function claimProjectTicketAtomic(projectId: string, user: Profile) {
-  if (isSupabaseConfigured()) {
-    return sbClaimProjectTicket(projectId, user);
-  }
-  return previewClaimProjectTicket(projectId, user);
+  return withLiveEmit(
+    "project_claimed",
+    projectId,
+    isSupabaseConfigured()
+      ? sbClaimProjectTicket(projectId, user)
+      : previewClaimProjectTicket(projectId, user)
+  );
 }
 
 export async function getClientMemoryVault(user: Profile, clientId?: string | null) {
@@ -173,10 +223,13 @@ export async function createRepeatCampaignRecord(
     preferredDepartments?: DepartmentKey[];
   }
 ) {
-  if (isSupabaseConfigured()) {
-    return sbCreateRepeatCampaign(user, input);
-  }
-  return previewCreateRepeatCampaign(user, input);
+  return withLiveEmit(
+    "project_created",
+    null,
+    isSupabaseConfigured()
+      ? sbCreateRepeatCampaign(user, input)
+      : previewCreateRepeatCampaign(user, input)
+  );
 }
 
 export async function smeTransferClientOwnership(
@@ -184,10 +237,13 @@ export async function smeTransferClientOwnership(
   clientId: string,
   newArtDirectorId: string | null
 ) {
-  if (isSupabaseConfigured()) {
-    return sbSmeTransferClientOwnership(actor, clientId, newArtDirectorId);
-  }
-  return previewSmeTransferClientOwnership(actor, clientId, newArtDirectorId);
+  return withLiveEmit(
+    "client_transferred",
+    null,
+    isSupabaseConfigured()
+      ? sbSmeTransferClientOwnership(actor, clientId, newArtDirectorId)
+      : previewSmeTransferClientOwnership(actor, clientId, newArtDirectorId)
+  );
 }
 
 export async function configureProjectDepartments(
@@ -206,16 +262,27 @@ export async function configureProjectDepartments(
   }
 ) {
   if (isSupabaseConfigured()) {
-    return sbConfigureProjectDepartments(projectId, user, input);
+    return withLiveEmit(
+      "project_updated",
+      projectId,
+      sbConfigureProjectDepartments(projectId, user, input)
+    );
   }
-  return previewConfigureProjectDepartments(projectId, user, input);
+  return withLiveEmit(
+    "project_updated",
+    projectId,
+    previewConfigureProjectDepartments(projectId, user, input)
+  );
 }
 
 export async function claimWorkItemAtomic(workItemId: string, user: Profile) {
-  if (isSupabaseConfigured()) {
-    return supabaseClaimWorkItem(workItemId, user);
-  }
-  return previewClaimWorkItem(workItemId, user);
+  return withLiveEmit(
+    "work_item_claimed",
+    null,
+    isSupabaseConfigured()
+      ? supabaseClaimWorkItem(workItemId, user)
+      : previewClaimWorkItem(workItemId, user)
+  );
 }
 
 export async function updateWorkItemRecord(
@@ -229,17 +296,23 @@ export async function updateWorkItemRecord(
     collaboratorIds?: string[];
   }
 ) {
-  if (isSupabaseConfigured()) {
-    return sbUpdateWorkItem(workItemId, user, patch);
-  }
-  return previewUpdateWorkItem(workItemId, user, patch);
+  return withLiveEmit(
+    "work_item_updated",
+    null,
+    isSupabaseConfigured()
+      ? sbUpdateWorkItem(workItemId, user, patch)
+      : previewUpdateWorkItem(workItemId, user, patch)
+  );
 }
 
 export async function claimProjectAtomic(projectId: string, user: Profile) {
-  if (isSupabaseConfigured()) {
-    return supabaseClaimProject(projectId, user);
-  }
-  return previewClaimProject(projectId, user);
+  return withLiveEmit(
+    "project_claimed",
+    projectId,
+    isSupabaseConfigured()
+      ? supabaseClaimProject(projectId, user)
+      : previewClaimProject(projectId, user)
+  );
 }
 
 export async function updateProjectWorkflow(
@@ -261,17 +334,23 @@ export async function updateProjectWorkflow(
     preferredDepartments?: DepartmentKey[];
   }
 ) {
-  if (isSupabaseConfigured()) {
-    return sbUpdateProject(projectId, user, patch);
-  }
-  return previewUpdateProject(projectId, user, patch);
+  return withLiveEmit(
+    "project_updated",
+    projectId,
+    isSupabaseConfigured()
+      ? sbUpdateProject(projectId, user, patch)
+      : previewUpdateProject(projectId, user, patch)
+  );
 }
 
 export async function deleteProjectRecord(projectId: string, user: Profile) {
-  if (isSupabaseConfigured()) {
-    return sbDeleteProject(projectId, user);
-  }
-  return previewDeleteProject(projectId, user);
+  return withLiveEmit(
+    "project_deleted",
+    projectId,
+    isSupabaseConfigured()
+      ? sbDeleteProject(projectId, user)
+      : previewDeleteProject(projectId, user)
+  );
 }
 
 export async function createClientRecord(
@@ -295,10 +374,13 @@ export async function createClientRecord(
     preferredDepartments?: DepartmentKey[];
   }
 ) {
-  if (isSupabaseConfigured()) {
-    return sbCreateClient(user, input);
-  }
-  return previewCreateClient(user, input);
+  return withLiveEmit(
+    "client_created",
+    null,
+    isSupabaseConfigured()
+      ? sbCreateClient(user, input)
+      : previewCreateClient(user, input)
+  );
 }
 
 export async function updateClientRecord(
@@ -306,17 +388,23 @@ export async function updateClientRecord(
   clientId: string,
   input: Partial<Omit<Client, "id" | "createdAt">> & { preferredDepartments?: DepartmentKey[] }
 ) {
-  if (isSupabaseConfigured()) {
-    return sbUpdateClient(user, clientId, input);
-  }
-  return previewUpdateClient(user, clientId, input);
+  return withLiveEmit(
+    "client_updated",
+    null,
+    isSupabaseConfigured()
+      ? sbUpdateClient(user, clientId, input)
+      : previewUpdateClient(user, clientId, input)
+  );
 }
 
 export async function deleteClientRecord(clientId: string, user: Profile) {
-  if (isSupabaseConfigured()) {
-    return sbDeleteClient(clientId, user);
-  }
-  return previewDeleteClient(clientId, user);
+  return withLiveEmit(
+    "client_deleted",
+    null,
+    isSupabaseConfigured()
+      ? sbDeleteClient(clientId, user)
+      : previewDeleteClient(clientId, user)
+  );
 }
 
 export async function createProjectRecord(
@@ -333,10 +421,13 @@ export async function createProjectRecord(
     preferredDepartments?: DepartmentKey[];
   }
 ) {
-  if (isSupabaseConfigured()) {
-    return sbCreateProject(user, input);
-  }
-  return previewCreateProject(user, input);
+  return withLiveEmit(
+    "project_created",
+    null,
+    isSupabaseConfigured()
+      ? sbCreateProject(user, input)
+      : previewCreateProject(user, input)
+  );
 }
 
 export async function createTaskRecord(
@@ -344,17 +435,23 @@ export async function createTaskRecord(
   user: Profile,
   input: { title: string; description: string; workItemId?: string | null; assignedTo?: string | null; dueDate?: string | null }
 ) {
-  if (isSupabaseConfigured()) {
-    return sbCreateTask(projectId, user, input);
-  }
-  return previewCreateTask(projectId, user, input);
+  return withLiveEmit(
+    "task_created",
+    projectId,
+    isSupabaseConfigured()
+      ? sbCreateTask(projectId, user, input)
+      : previewCreateTask(projectId, user, input)
+  );
 }
 
 export async function updateTaskStatus(taskId: string, user: Profile, status: TaskStatus) {
-  if (isSupabaseConfigured()) {
-    return sbUpdateTask(taskId, user, status);
-  }
-  return previewUpdateTask(taskId, user, status);
+  return withLiveEmit(
+    "task_updated",
+    null,
+    isSupabaseConfigured()
+      ? sbUpdateTask(taskId, user, status)
+      : previewUpdateTask(taskId, user, status)
+  );
 }
 
 export async function createAssetRecord(
@@ -374,10 +471,13 @@ export async function createAssetRecord(
     isClientVisible?: boolean;
   }
 ) {
-  if (isSupabaseConfigured()) {
-    return sbCreateAsset(projectId, user, input);
-  }
-  return previewCreateAsset(projectId, user, input);
+  return withLiveEmit(
+    "asset_created",
+    projectId,
+    isSupabaseConfigured()
+      ? sbCreateAsset(projectId, user, input)
+      : previewCreateAsset(projectId, user, input)
+  );
 }
 
 export async function createPromptRecord(
@@ -395,10 +495,13 @@ export async function createPromptRecord(
     departmentKey?: DepartmentKey | null;
   }
 ) {
-  if (isSupabaseConfigured()) {
-    return sbCreatePrompt(projectId, user, input);
-  }
-  return previewCreatePrompt(projectId, user, input);
+  return withLiveEmit(
+    "prompt_created",
+    projectId,
+    isSupabaseConfigured()
+      ? sbCreatePrompt(projectId, user, input)
+      : previewCreatePrompt(projectId, user, input)
+  );
 }
 
 export async function submitDeliverableVersion(
@@ -416,10 +519,27 @@ export async function submitDeliverableVersion(
     isDraft?: boolean;
   }
 ) {
-  if (isSupabaseConfigured()) {
-    return sbSubmitDeliverable(projectId, user, input);
-  }
-  return previewSubmitDeliverable(projectId, user, input);
+  return withLiveEmit(
+    "deliverable_submitted",
+    projectId,
+    isSupabaseConfigured()
+      ? sbSubmitDeliverable(projectId, user, input)
+      : previewSubmitDeliverable(projectId, user, input)
+  );
+}
+
+export async function deleteDeliverableRecord(
+  projectId: string,
+  deliverableId: string,
+  user: Profile
+) {
+  return withLiveEmit(
+    "deliverable_deleted",
+    projectId,
+    isSupabaseConfigured()
+      ? sbDeleteDeliverable(projectId, deliverableId, user)
+      : previewDeleteDeliverable(projectId, deliverableId, user)
+  );
 }
 
 export async function reviewDeliverable(
@@ -428,9 +548,17 @@ export async function reviewDeliverable(
   input: { deliverableId: string; decision: "approved" | "revision_required"; feedback: string }
 ) {
   if (isSupabaseConfigured()) {
-    return sbReviewDeliverable(projectId, user, input);
+    return withLiveEmit(
+      "deliverable_reviewed",
+      projectId,
+      sbReviewDeliverable(projectId, user, input)
+    );
   }
-  return previewReviewDeliverable(projectId, user, input);
+  return withLiveEmit(
+    "deliverable_reviewed",
+    projectId,
+    previewReviewDeliverable(projectId, user, input)
+  );
 }
 
 export async function forwardDeliverableToClient(
@@ -439,9 +567,17 @@ export async function forwardDeliverableToClient(
   input: { deliverableId: string; notes?: string }
 ) {
   if (isSupabaseConfigured()) {
-    return sbSmeForwardToClient(projectId, user, input);
+    return withLiveEmit(
+      "deliverable_forwarded",
+      projectId,
+      sbSmeForwardToClient(projectId, user, input)
+    );
   }
-  return previewSmeForwardToClient(projectId, user, input);
+  return withLiveEmit(
+    "deliverable_forwarded",
+    projectId,
+    previewSmeForwardToClient(projectId, user, input)
+  );
 }
 
 export async function clientApproveDeliverable(
@@ -450,9 +586,17 @@ export async function clientApproveDeliverable(
   input: { deliverableId: string; decision: "approved" | "revision_required"; notes: string }
 ) {
   if (isSupabaseConfigured()) {
-    return sbClientApproval(projectId, user, input);
+    return withLiveEmit(
+      "client_approved",
+      projectId,
+      sbClientApproval(projectId, user, input)
+    );
   }
-  return previewClientApproval(projectId, user, input);
+  return withLiveEmit(
+    "client_approved",
+    projectId,
+    previewClientApproval(projectId, user, input)
+  );
 }
 
 export async function addCommentRecord(
@@ -460,10 +604,42 @@ export async function addCommentRecord(
   user: Profile,
   input: { body: string; isInternal: boolean; deliverableId?: string | null; workItemId?: string | null }
 ) {
-  if (isSupabaseConfigured()) {
-    return sbAddComment(projectId, user, input);
-  }
-  return previewAddComment(projectId, user, input);
+  return withLiveEmit(
+    "comment_created",
+    projectId,
+    isSupabaseConfigured()
+      ? sbAddComment(projectId, user, input)
+      : previewAddComment(projectId, user, input)
+  );
+}
+
+export async function updateCommentRecord(
+  projectId: string,
+  commentId: string,
+  user: Profile,
+  body: string
+) {
+  return withLiveEmit(
+    "comment_updated",
+    projectId,
+    isSupabaseConfigured()
+      ? sbUpdateComment(projectId, commentId, user, body)
+      : previewUpdateComment(projectId, commentId, user, body)
+  );
+}
+
+export async function deleteCommentRecord(
+  projectId: string,
+  commentId: string,
+  user: Profile
+) {
+  return withLiveEmit(
+    "comment_deleted",
+    projectId,
+    isSupabaseConfigured()
+      ? sbDeleteComment(projectId, commentId, user)
+      : previewDeleteComment(projectId, commentId, user)
+  );
 }
 
 export async function createReportRecord(
@@ -480,10 +656,13 @@ export async function createReportRecord(
     departmentKey?: DepartmentKey | null;
   }
 ) {
-  if (isSupabaseConfigured()) {
-    return sbCreateReport(projectId, user, input);
-  }
-  return previewCreateReport(projectId, user, input);
+  return withLiveEmit(
+    "report_created",
+    projectId,
+    isSupabaseConfigured()
+      ? sbCreateReport(projectId, user, input)
+      : previewCreateReport(projectId, user, input)
+  );
 }
 
 export async function smeInviteUser(
@@ -491,6 +670,7 @@ export async function smeInviteUser(
   input: {
     email: string;
     fullName: string;
+    avatarUrl?: string | null;
     roleKey: RoleKey;
     departmentKey: DepartmentKey | null;
     departmentKeys?: DepartmentKey[];
@@ -500,10 +680,13 @@ export async function smeInviteUser(
     initialPassword?: string;
   }
 ) {
-  if (isSupabaseConfigured()) {
-    return supabaseInviteUser(actor, input);
-  }
-  return previewSmeInviteUser(actor, input);
+  return withLiveEmit(
+    "user_invited",
+    null,
+    isSupabaseConfigured()
+      ? supabaseInviteUser(actor, input)
+      : previewSmeInviteUser(actor, input)
+  );
 }
 
 export async function acceptUserInvitation(token: string, password: string, fullName?: string) {
@@ -517,6 +700,7 @@ export async function smeUpdateUser(
   actor: Profile,
   userId: string,
   patch: {
+    avatarUrl?: string | null;
     roleKey?: RoleKey;
     departmentKey?: DepartmentKey | null;
     departmentKeys?: DepartmentKey[];
@@ -526,10 +710,13 @@ export async function smeUpdateUser(
     newPassword?: string;
   }
 ) {
-  if (isSupabaseConfigured()) {
-    return sbSmeUpdateUser(actor, userId, patch);
-  }
-  return previewSmeUpdateUser(actor, userId, patch);
+  return withLiveEmit(
+    "user_updated",
+    null,
+    isSupabaseConfigured()
+      ? sbSmeUpdateUser(actor, userId, patch)
+      : previewSmeUpdateUser(actor, userId, patch)
+  );
 }
 
 export async function smeRevokeInvitation(actor: Profile, invitationId: string) {
@@ -540,16 +727,21 @@ export async function smeRevokeInvitation(actor: Profile, invitationId: string) 
       .from("approved_users_invitations")
       .update({ status: "revoked" })
       .eq("id", invitationId);
+    emitLiveChange("invitation_revoked", null);
     return;
   }
   previewSmeRevokeInvitation(actor, invitationId);
+  emitLiveChange("invitation_revoked", null);
 }
 
 export async function smeDeleteUser(actor: Profile, userId: string) {
-  if (isSupabaseConfigured()) {
-    return sbSmeDeleteUser(actor, userId);
-  }
-  return previewSmeDeleteUser(actor, userId);
+  return withLiveEmit(
+    "user_deleted",
+    null,
+    isSupabaseConfigured()
+      ? sbSmeDeleteUser(actor, userId)
+      : previewSmeDeleteUser(actor, userId)
+  );
 }
 
 export async function smeManageService(
@@ -563,17 +755,23 @@ export async function smeManageService(
     isEnabled?: boolean;
   }
 ) {
-  if (isSupabaseConfigured()) {
-    return sbSmeManageService(actor, action, input);
-  }
-  return previewSmeManageService(actor, action, input);
+  return withLiveEmit(
+    "service_updated",
+    null,
+    isSupabaseConfigured()
+      ? sbSmeManageService(actor, action, input)
+      : previewSmeManageService(actor, action, input)
+  );
 }
 
 export async function markNotificationsRead(userId: string, notificationId?: string) {
-  if (isSupabaseConfigured()) {
-    return sbMarkNotificationsRead(userId, notificationId);
-  }
-  return previewMarkNotificationsRead(userId, notificationId);
+  return withLiveEmit(
+    "notifications_read",
+    null,
+    isSupabaseConfigured()
+      ? sbMarkNotificationsRead(userId, notificationId)
+      : previewMarkNotificationsRead(userId, notificationId)
+  );
 }
 
 export async function globalSearchWorkspace(user: Profile, query: string) {

@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getClientReviewBundle, submitClientReviewDecision } from "@/lib/data/client-review";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(
   _request: Request,
   context: { params: Promise<{ token: string }> }
@@ -10,7 +12,11 @@ export async function GET(
   if ("error" in result) {
     return NextResponse.json({ error: result.error }, { status: result.status });
   }
-  return NextResponse.json(result.bundle);
+  return NextResponse.json(result.bundle, {
+    headers: {
+      "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate",
+    },
+  });
 }
 
 export async function POST(

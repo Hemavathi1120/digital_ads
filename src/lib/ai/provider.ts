@@ -18,6 +18,7 @@ export interface AiStreamOptions {
 
 export interface AiStreamChunk {
   textDelta?: string;
+  reasoningDelta?: string;
   finishReason?: string;
 }
 
@@ -200,6 +201,7 @@ export class OpenAiCompatibleGpuProvider implements AiProvider {
           max_tokens: maxTokens,
           temperature: options.temperature ?? 0.65,
           stream: true,
+          reasoning_effort: "low",
         }),
         signal: options.signal,
       });
@@ -253,7 +255,11 @@ export class OpenAiCompatibleGpuProvider implements AiProvider {
             try {
               const parsed = JSON.parse(payload) as {
                 choices?: Array<{
-                  delta?: { content?: string | null };
+                  delta?: {
+                    content?: string | null;
+                    reasoning?: string | null;
+                    reasoning_content?: string | null;
+                  };
                   finish_reason?: string | null;
                 }>;
               };
@@ -266,6 +272,12 @@ export class OpenAiCompatibleGpuProvider implements AiProvider {
               if (typeof deltaText === "string" && deltaText.length > 0) {
                 emittedContentChars += deltaText.length;
                 yield { textDelta: deltaText, finishReason };
+              } else {
+                const reasoningText =
+                  choice.delta?.reasoning ?? choice.delta?.reasoning_content;
+                if (typeof reasoningText === "string" && reasoningText.length > 0) {
+                  yield { reasoningDelta: reasoningText, finishReason };
+                }
               }
             } catch {
               // Ignore partial or heartbeat SSE comment frames
@@ -303,14 +315,21 @@ export class OpenAiCompatibleGpuProvider implements AiProvider {
 }
 
 /**
- * Centralized AI orchestrator: uses Qwen as primary for superior creative reasoning & structure,
- * and seamlessly falls back to Muse if Qwen fails before producing visible content.
+ * Centralized AI orchestrator: supports selecting Qwen (planning, reasoning, structured
+ * workflow generation) or Muse (creative prompt generation & refinement) as primary,
+ * falling back seamlessly to the secondary model if the primary emits no visible content.
  */
 export class ResilientGpuAiProvider implements AiProvider {
   readonly id = "dizitalgini-gpu";
-  private readonly primary = new OpenAiCompatibleGpuProvider("qwen");
-  private readonly fallback = new OpenAiCompatibleGpuProvider("muse");
-  private activeModelName: string = this.primary.getModelName();
+  private readonly ordered: OpenAiCompatibleGpuProvider[];
+  private activeModelName: string;
+
+  constructor(preferredPrimary: GpuProviderKey = "qwen") {
+    const qwen = new OpenAiCompatibleGpuProvider("qwen");
+    const muse = new OpenAiCompatibleGpuProvider("muse");
+    this.ordered = preferredPrimary === "muse" ? [muse, qwen] : [qwen, muse];
+    this.activeModelName = this.ordered[0].getModelName();
+  }
 
   getModelName(): string {
     return this.activeModelName;
@@ -320,7 +339,7 @@ export class ResilientGpuAiProvider implements AiProvider {
     // Validate env upfront so missing configuration surfaces immediately as 503
     getGatewayCredentials();
 
-    const orderedProviders = [this.primary, this.fallback];
+    const orderedProviders = this.ordered;
     let lastErr: unknown = null;
 
     for (let i = 0; i < orderedProviders.length; i++) {
@@ -351,8 +370,15 @@ export class ResilientGpuAiProvider implements AiProvider {
 }
 
 export function getDefaultAiProvider(providerKey?: GpuProviderKey): AiProvider {
-  if (providerKey) {
-    return new OpenAiCompatibleGpuProvider(providerKey);
+  return new ResilientGpuAiProvider(providerKey ?? "qwen");
+}
+
+export function getAiProviderForTask(
+  task: "planning" | "creative",
+  explicitKey?: GpuProviderKey
+): AiProvider {
+  if (explicitKey) {
+    return new ResilientGpuAiProvider(explicitKey);
   }
-  return new ResilientGpuAiProvider();
+  return new ResilientGpuAiProvider(task === "creative" ? "muse" : "qwen");
 }

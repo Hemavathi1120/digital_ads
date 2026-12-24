@@ -43,6 +43,8 @@ interface ConfirmDeleteModalProps {
   confirmLabel: string;
   successTitle: string;
   endpoint: string;
+  overlayClassName?: string;
+  contentClassName?: string;
   onClose: () => void;
   onDeleted: () => Promise<void> | void;
 }
@@ -55,6 +57,8 @@ function ConfirmDeleteModal({
   confirmLabel,
   successTitle,
   endpoint,
+  overlayClassName,
+  contentClassName,
   onClose,
   onDeleted,
 }: ConfirmDeleteModalProps) {
@@ -88,7 +92,10 @@ function ConfirmDeleteModal({
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && !deleting && onClose()}>
-      <DialogContent className="max-w-md rounded-3xl">
+      <DialogContent
+        overlayClassName={overlayClassName}
+        className={contentClassName ?? "max-w-md rounded-3xl"}
+      >
         <DialogHeader>
           <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-2xl border border-rose-300/60 bg-rose-500/10 text-rose-600 dark:border-rose-700/50 dark:text-rose-400">
             <AlertTriangle className="h-5 w-5" />
@@ -209,6 +216,43 @@ export function DeleteMemberDialog({
       confirmLabel="Delete Member"
       successTitle="Member Deleted"
       endpoint={member ? `/api/users?userId=${encodeURIComponent(member.id)}` : ""}
+      onClose={onClose}
+      onDeleted={onDeleted}
+    />
+  );
+}
+
+interface DeleteDeliverableDialogProps {
+  projectId: string;
+  deliverable: {
+    id: string;
+    title: string;
+  } | null;
+  onClose: () => void;
+  onDeleted: () => Promise<void> | void;
+}
+
+export function DeleteDeliverableDialog({
+  projectId,
+  deliverable,
+  onClose,
+  onDeleted,
+}: DeleteDeliverableDialogProps) {
+  return (
+    <ConfirmDeleteModal
+      open={Boolean(deliverable)}
+      title="Delete Review Submission"
+      targetName={deliverable?.title || "Submission"}
+      descriptionSuffix="This submission tile along with all of its versions and review history will be permanently removed."
+      confirmLabel="Delete Submission"
+      successTitle="Submission Deleted"
+      endpoint={
+        deliverable
+          ? `/api/projects/${encodeURIComponent(projectId)}/deliverables?deliverableId=${encodeURIComponent(deliverable.id)}`
+          : ""
+      }
+      overlayClassName="z-[80]"
+      contentClassName="z-[80] max-w-md rounded-3xl"
       onClose={onClose}
       onDeleted={onDeleted}
     />

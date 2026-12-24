@@ -7,6 +7,7 @@ import { Lock, Mail, ArrowRight, AlertCircle, Eye, EyeOff } from "lucide-react";
 import { DataI2ILogo } from "@/components/brand/DataI2ILogo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { notifyRouteHint } from "@/lib/navigation/routeTransitionStore";
 
 interface LoginFormProps {
   previewMode: boolean;
@@ -37,6 +38,7 @@ export function LoginForm({ previewMode, schemaMissing = false }: LoginFormProps
         setLoading(false);
         return;
       }
+      notifyRouteHint({ kind: "curtain" });
       router.replace(data.redirectTo);
       router.refresh();
     } catch {

@@ -1333,6 +1333,99 @@ export async function sbSubmitDeliverable(
   return ver;
 }
 
+export async function sbDeleteDeliverable(
+  projectId: string,
+  deliverableId: string,
+  user: Profile
+) {
+  const supabase = createSupabaseAdminClient() ?? (await createSupabaseServerClient());
+  if (!supabase) throw new Error("Supabase not configured");
+
+  const { data: deliv, error: fetchErr } = await supabase
+    .from("deliverables")
+    .select("id, project_id, work_item_id, title, created_by")
+    .eq("id", deliverableId)
+    .eq("project_id", projectId)
+    .maybeSingle();
+
+  if (fetchErr || !deliv) throw new Error("Submission not found");
+
+  if (deliv.created_by !== user.id) {
+    await assertCanEditProject(supabase, projectId, user, deliv.work_item_id);
+  }
+
+  // Detach current_version_id before removing versions & parent deliverable cleanly
+  await supabase
+    .from("deliverables")
+    .update({ current_version_id: null })
+    .eq("id", deliverableId);
+
+  await supabase.from("approvals").delete().eq("deliverable_id", deliverableId);
+  await supabase.from("reviews").delete().eq("deliverable_id", deliverableId);
+  await supabase.from("deliverable_versions").delete().eq("deliverable_id", deliverableId);
+
+  const { error: deleteErr } = await supabase
+    .from("deliverables")
+    .delete()
+    .eq("id", deliverableId)
+    .eq("project_id", projectId);
+
+  if (deleteErr) throw new Error(deleteErr.message);
+
+  const { data: proj } = await supabase
+    .from("projects")
+    .select("status, owner_id")
+    .eq("id", projectId)
+    .maybeSingle();
+
+  const { data: remaining } = await supabase
+    .from("deliverables")
+    .select("status")
+    .eq("project_id", projectId);
+
+  const ts = new Date().toISOString();
+  if (proj && proj.status !== "completed") {
+    const remList = remaining ?? [];
+    let nextStatus = proj.owner_id ? "in_progress" : "available";
+    let nextProgress = proj.owner_id ? 40 : 15;
+    if (remList.some((d) => d.status === "client_approved")) {
+      nextStatus = "client_approved";
+      nextProgress = 95;
+    } else if (remList.some((d) => d.status === "internally_approved")) {
+      nextStatus = "internally_approved";
+      nextProgress = 90;
+    } else if (remList.some((d) => d.status === "revision_required")) {
+      nextStatus = "revision_required";
+      nextProgress = 60;
+    } else if (remList.some((d) => d.status === "submitted")) {
+      nextStatus = "submitted";
+      nextProgress = 80;
+    }
+
+    await supabase
+      .from("projects")
+      .update({
+        status: nextStatus,
+        progress: nextProgress,
+        blocking_reason: nextStatus === "revision_required" ? undefined : null,
+        last_activity_at: ts,
+        updated_at: ts,
+      })
+      .eq("id", projectId);
+  }
+
+  await logSupabaseActivity(
+    user,
+    "deleted_deliverable",
+    `Deleted submission "${deliv.title}"`,
+    projectId,
+    null,
+    deliv.work_item_id ?? null
+  );
+
+  return { ok: true };
+}
+
 export async function sbReviewDeliverable(
   projectId: string,
   user: Profile,
@@ -1632,6 +1725,65 @@ export async function sbAddComment(
   return data;
 }
 
+export async function sbUpdateComment(
+  projectId: string,
+  commentId: string,
+  user: Profile,
+  body: string
+) {
+  const userClient = await createSupabaseServerClient();
+  if (!userClient) throw new Error("Supabase not configured");
+  const { data: existing, error: fetchErr } = await userClient
+    .from("comments")
+    .select("id, project_id, author_id")
+    .eq("id", commentId)
+    .eq("project_id", projectId)
+    .maybeSingle();
+  if (fetchErr || !existing) throw new Error("Message not found");
+  if (existing.author_id !== user.id) {
+    throw new Error("You can only edit your own messages");
+  }
+
+  const adminClient = createSupabaseAdminClient() ?? userClient;
+  const { data, error } = await adminClient
+    .from("comments")
+    .update({ body: body.trim() })
+    .eq("id", commentId)
+    .eq("project_id", projectId)
+    .select("*")
+    .single();
+  if (error) throw new Error(error.message);
+  return data;
+}
+
+export async function sbDeleteComment(
+  projectId: string,
+  commentId: string,
+  user: Profile
+) {
+  const userClient = await createSupabaseServerClient();
+  if (!userClient) throw new Error("Supabase not configured");
+  const { data: existing, error: fetchErr } = await userClient
+    .from("comments")
+    .select("id, project_id, author_id")
+    .eq("id", commentId)
+    .eq("project_id", projectId)
+    .maybeSingle();
+  if (fetchErr || !existing) throw new Error("Message not found");
+  if (existing.author_id !== user.id && user.roleKey !== "art_director") {
+    throw new Error("Forbidden");
+  }
+
+  const adminClient = createSupabaseAdminClient() ?? userClient;
+  const { error } = await adminClient
+    .from("comments")
+    .delete()
+    .eq("id", commentId)
+    .eq("project_id", projectId);
+  if (error) throw new Error(error.message);
+  return { ok: true };
+}
+
 export async function sbCreateReport(
   projectId: string,
   user: Profile,
@@ -1685,6 +1837,7 @@ export async function sbSmeUpdateUser(
   actor: Profile,
   userId: string,
   patch: {
+    avatarUrl?: string | null;
     roleKey?: RoleKey;
     departmentKey?: DepartmentKey | null;
     departmentKeys?: DepartmentKey[];
@@ -1723,6 +1876,7 @@ export async function sbSmeUpdateUser(
       : undefined;
 
   const updateFields: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (patch.avatarUrl !== undefined) updateFields.avatar_url = patch.avatarUrl;
   if (patch.roleKey !== undefined) updateFields.role_key = patch.roleKey;
   if (depts !== undefined) updateFields.department_key = depts[0] ?? null;
   if (patch.roleKey && patch.roleKey !== "team_member") updateFields.department_key = null;

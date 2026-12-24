@@ -525,11 +525,36 @@ export const PROJECT_STATUS_META: Record<
   revision_required: { label: "Revision Required", tone: "amber" },
   internally_approved: { label: "Approved", tone: "lime" },
   sent_to_client: { label: "Approved", tone: "lime" },
-  client_approved: { label: "Approved", tone: "lime" },
+  client_approved: { label: "Client Approved", tone: "lime" },
   completed: { label: "Completed", tone: "lime" },
 };
 
 export type CanvasNodeKind = "sticky" | "idea" | "text" | "frame" | "image";
+
+export type CanvasWorkflowNodeRole =
+  | "objective"
+  | "idea"
+  | "research"
+  | "strategy"
+  | "script"
+  | "storyboard"
+  | "image_prompt"
+  | "video_prompt"
+  | "voiceover"
+  | "asset"
+  | "task"
+  | "tool_recommendation"
+  | "review"
+  | "approval"
+  | "note";
+
+export type CanvasNodeStatus = "draft" | "ready" | "in_progress" | "approved" | "done";
+
+export interface CanvasNodeHistoryEntry {
+  at: string;
+  by: string;
+  summary: string;
+}
 
 export type CanvasStrokeTool = "pen" | "highlighter" | "arrow" | "rect" | "circle";
 
@@ -541,6 +566,8 @@ export interface CanvasPoint {
 export interface CanvasBoardNode {
   id: string;
   kind: CanvasNodeKind;
+  nodeRole?: CanvasWorkflowNodeRole;
+  status?: CanvasNodeStatus;
   x: number;
   y: number;
   width: number;
@@ -550,13 +577,122 @@ export interface CanvasBoardNode {
   color: string;
   tag?: string;
   imageUrl?: string;
+  toolName?: string;
+  recommendedRole?: string;
+  sceneMeta?: {
+    duration?: string;
+    aspectRatio?: string;
+    camera?: string;
+  };
   isAiGenerated?: boolean;
   sourceNodeIds?: string[];
   createdByName?: string;
+  createdAt?: string;
   updatedAt?: string;
+  history?: CanvasNodeHistoryEntry[];
+}
+
+export interface CanvasEdge {
+  id: string;
+  source: string;
+  target: string;
+  label?: string;
+  animated?: boolean;
+  isAiGenerated?: boolean;
+}
+
+export interface CanvasVersionSnapshot {
+  id: string;
+  label: string;
+  createdAt: string;
+  createdByName: string;
+  summary: string;
+  nodes: CanvasBoardNode[];
+  edges: CanvasEdge[];
+  strokes: CanvasStroke[];
+}
+
+export interface CanvasOperationLog {
+  id: string;
+  at: string;
+  by: string;
+  source: "human" | "ai";
+  action: string;
+  summary: string;
+}
+
+export type AiCanvasOperationType =
+  | "CREATE_NODE"
+  | "UPDATE_NODE"
+  | "DELETE_NODE"
+  | "CONNECT_NODES"
+  | "DISCONNECT_NODES"
+  | "EXPAND_NODE"
+  | "REGENERATE_NODE"
+  | "CREATE_GROUP"
+  | "AUTO_LAYOUT"
+  | "CREATE_VERSION"
+  | "ANALYZE_WORKFLOW";
+
+export interface AiCanvasOperation {
+  op: AiCanvasOperationType;
+  tempId?: string;
+  nodeId?: string;
+  nodeRole?: CanvasWorkflowNodeRole;
+  kind?: CanvasNodeKind;
+  title?: string;
+  text?: string;
+  color?: string;
+  tag?: string;
+  toolName?: string;
+  recommendedRole?: string;
+  status?: CanvasNodeStatus;
+  sceneMeta?: {
+    duration?: string;
+    aspectRatio?: string;
+    camera?: string;
+  };
+  sourceId?: string;
+  targetId?: string;
+  edgeId?: string;
+  label?: string;
+  childIds?: string[];
+  layoutDirection?: "horizontal" | "vertical";
+  versionLabel?: string;
+}
+
+export interface AiProposedCanvasPlan {
+  id: string;
+  summary: string;
+  layoutDirection?: "horizontal" | "vertical";
+  operations: AiCanvasOperation[];
+  hasDestructiveOps: boolean;
+  missingInfoQuestions?: string[];
+  recommendedTeamRoles?: Array<{
+    roleLabel: string;
+    suggestedMemberName?: string;
+    reason: string;
+  }>;
+  appliedAt?: string | null;
+  rejectedAt?: string | null;
+}
+
+export interface PersistedAgentMessage {
+  id: string;
+  role: "user" | "model";
+  text: string;
+  action?: PromptAgentAction;
+  contextMode?: PromptAgentContextMode;
+  targetTool?: string;
+  attachmentNames?: string[];
+  metadata?: PromptAgentResponseMeta;
+  proposedPlan?: AiProposedCanvasPlan | null;
+  error?: string;
+  createdAt?: string;
 }
 
 export type PromptAgentAction =
+  | "plan_workflow"
   | "generate_ideas"
   | "image_prompt"
   | "video_prompt"
@@ -572,6 +708,7 @@ export type PromptAgentContextMode = "entire_canvas" | "selected_nodes";
 export interface PromptAgentContextSummary {
   mode: PromptAgentContextMode;
   nodeCount: number;
+  edgeCount?: number;
   strokeCount: number;
   connectionCount: number;
   analyzedImageCount: number;
@@ -604,11 +741,43 @@ export interface CanvasViewport {
   zoom: number;
 }
 
+export interface SavedConceptItem {
+  id: string;
+  title: string;
+  summary: string;
+  category: string;
+  sourceNodeId?: string;
+  nodes: CanvasBoardNode[];
+  edges: CanvasEdge[];
+  savedAt: string;
+  savedByName: string;
+}
+
+export type CanvasCollaboratorPermission = "editor" | "viewer";
+
+export interface CanvasCollaborator {
+  id: string;
+  email: string;
+  name?: string;
+  permission: CanvasCollaboratorPermission;
+  token: string;
+  invitedById: string;
+  invitedByName: string;
+  invitedAt: string;
+}
+
 export interface ProjectCanvasBoard {
   projectId: string;
   nodes: CanvasBoardNode[];
+  edges?: CanvasEdge[];
   strokes: CanvasStroke[];
   viewport: CanvasViewport;
+  versions?: CanvasVersionSnapshot[];
+  operationLogs?: CanvasOperationLog[];
+  aiConversation?: PersistedAgentMessage[];
+  savedConcepts?: SavedConceptItem[];
+  collaborators?: CanvasCollaborator[];
+  activeVersionLabel?: string;
   updatedAt: string | null;
   updatedBy: string | null;
   updatedByName: string | null;

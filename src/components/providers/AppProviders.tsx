@@ -3,6 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import { CheckCircle2, AlertTriangle, Info, X } from "lucide-react";
+import { RouteTransitionProvider } from "@/components/providers/RouteTransitionProvider";
 
 type ThemeMode = "light" | "dark";
 
@@ -70,7 +71,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   return (
     <MotionConfig reducedMotion="user">
       <AppContext.Provider value={{ theme, toggleTheme, toast }}>
-        {children}
+        <RouteTransitionProvider>{children}</RouteTransitionProvider>
       <div
         aria-live="polite"
         className="fixed bottom-4 right-4 z-[100] flex w-full max-w-sm flex-col gap-2 px-4 sm:px-0 pointer-events-none"

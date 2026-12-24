@@ -4,7 +4,6 @@ import React, { useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
-  ArrowRight,
   Plus,
   Search,
   Upload,
@@ -21,27 +20,26 @@ import {
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { ClientFolderTile } from "@/components/clients/ClientFolderTile";
 import { ProjectTileCard } from "@/components/projects/ProjectTileCard";
 import {
   DeleteClientDialog,
   DeleteProjectDialog,
-  TileDeleteButton,
 } from "@/components/projects/DeleteProjectDialog";
-import {
-  PreferredTrackBadges,
-  PreferredTrackPicker,
-} from "@/components/projects/PreferredTrackPicker";
+import { PreferredTrackPicker } from "@/components/projects/PreferredTrackPicker";
+import { ClientRequirementsFormFields } from "@/components/projects/ClientRequirementsFields";
 import { RoleAssignmentGallery } from "@/components/art-director/RoleAssignmentClient";
 import {
-  VerticalTile,
   TILE_STAGGER_CONTAINER,
   TILE_STAGGER_ITEM,
-  LIVING_SPRING,
 } from "@/components/tiles/VerticalTile";
+import {
+  EASE_CINEMATIC,
+  triggerPortalCurtain,
+} from "@/lib/navigation/routeTransitionStore";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { Select } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -53,6 +51,12 @@ import {
 } from "@/components/ui/dialog";
 import { useAppContext } from "@/components/providers/AppProviders";
 import { useWorkspaceSnapshot } from "@/lib/hooks/useWorkspaceSnapshot";
+import {
+  EMPTY_STRUCTURED_REQUIREMENTS,
+  formatClientRequirements,
+  getMissingEssentialRequirements,
+  StructuredClientRequirements,
+} from "@/lib/brief-requirements";
 import { uploadWorkspaceFile } from "@/lib/upload-client";
 import { cn, generateClientId, getDeadlineMeta, isImageMediaUrl } from "@/lib/utils";
 import {
@@ -114,6 +118,7 @@ export function ArtDirectorProjectsClient({
 
   function navigateView(next: "projects" | "users") {
     if (next === activeView) return;
+    triggerPortalCurtain();
     if (next === "users") {
       pushedUsersRef.current = true;
       router.push("/art-director?view=users", { scroll: false });
@@ -146,6 +151,7 @@ export function ArtDirectorProjectsClient({
   }
   const [filter, setFilter] = useState<ProjectFilter>("all");
   const [sortByDeadline, setSortByDeadline] = useState(true);
+  const [clientDetailsOpen, setClientDetailsOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [projectToDelete, setProjectToDelete] = useState<EnrichedProject | null>(null);
@@ -173,7 +179,8 @@ export function ArtDirectorProjectsClient({
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [brandAssets, setBrandAssets] = useState<ClientFileRef[]>([]);
   const [referenceFiles, setReferenceFiles] = useState<ClientFileRef[]>([]);
-  const [requirements, setRequirements] = useState("");
+  const [structuredRequirements, setStructuredRequirements] =
+    useState<StructuredClientRequirements>({ ...EMPTY_STRUCTURED_REQUIREMENTS });
   const [additionalInstructions, setAdditionalInstructions] = useState("");
   const [priority, setPriority] = useState<ProjectPriority>("medium");
   const [deadline, setDeadline] = useState("");
@@ -187,7 +194,8 @@ export function ArtDirectorProjectsClient({
   const [historyPrompts, setHistoryPrompts] = useState<PromptRecord[]>([]);
   const [sourceProjectId, setSourceProjectId] = useState("");
   const [repeatTitle, setRepeatTitle] = useState("");
-  const [repeatRequirements, setRepeatRequirements] = useState("");
+  const [repeatStructuredRequirements, setRepeatStructuredRequirements] =
+    useState<StructuredClientRequirements>({ ...EMPTY_STRUCTURED_REQUIREMENTS });
   const [repeatInstructions, setRepeatInstructions] = useState("");
   const [repeatDeadline, setRepeatDeadline] = useState("");
   const [repeatFeedbackSummary, setRepeatFeedbackSummary] = useState("");
@@ -374,7 +382,7 @@ export function ArtDirectorProjectsClient({
     setLogoUrl(null);
     setBrandAssets([]);
     setReferenceFiles([]);
-    setRequirements("");
+    setStructuredRequirements({ ...EMPTY_STRUCTURED_REQUIREMENTS });
     setAdditionalInstructions("");
     setPriority("medium");
     setDeadline("");
@@ -385,7 +393,7 @@ export function ArtDirectorProjectsClient({
     setHistoryPrompts([]);
     setSourceProjectId("");
     setRepeatTitle("");
-    setRepeatRequirements("");
+    setRepeatStructuredRequirements({ ...EMPTY_STRUCTURED_REQUIREMENTS });
     setRepeatInstructions("");
     setRepeatDeadline("");
     setRepeatFeedbackSummary("");
@@ -398,7 +406,7 @@ export function ArtDirectorProjectsClient({
     setSourceProjectId("");
     setReusedAssetIds([]);
     setReusedPromptIds([]);
-    setRepeatRequirements("");
+    setRepeatStructuredRequirements({ ...EMPTY_STRUCTURED_REQUIREMENTS });
     setRepeatInstructions("");
     setRepeatFeedbackSummary("");
     if (!clientId) return;
@@ -430,12 +438,26 @@ export function ArtDirectorProjectsClient({
   async function submitNewProject(pubStatus: ClientPublicationStatus) {
     if (!businessName.trim() || !contactPerson.trim() || !email.trim()) {
       toast({
-        title: "Missing details",
+        title: "Missing business details",
         description: "Brand name, contact person, and email are required.",
         variant: "warning",
       });
       return;
     }
+    if (pubStatus === "published") {
+      const missingReq = getMissingEssentialRequirements(structuredRequirements, deadline);
+      if (missingReq.length > 0) {
+        toast({
+          title: "Required client brief missing",
+          description: `Please fill: ${missingReq.join(", ")}.`,
+          variant: "warning",
+        });
+        return;
+      }
+    }
+    const formattedRequirements =
+      formatClientRequirements(structuredRequirements) ||
+      `${businessName} digital deliverables brief`;
     setSubmitting(true);
     try {
       const res = await fetch("/api/clients", {
@@ -451,7 +473,7 @@ export function ArtDirectorProjectsClient({
           logoUrl,
           brandAssets,
           referenceFiles,
-          requirements: requirements || `${businessName} digital deliverables brief`,
+          requirements: formattedRequirements,
           additionalInstructions,
           deadline: deadline || null,
           priority,
@@ -482,14 +504,36 @@ export function ArtDirectorProjectsClient({
   }
 
   async function submitRepeatCampaign(pubStatus: ClientPublicationStatus) {
-    if (!repeatClientId || !repeatRequirements.trim()) {
+    if (!repeatClientId) {
       toast({
-        title: "Missing product requirements",
-        description: "Choose a client brand and describe what needs to be built.",
+        title: "Missing client",
+        description: "Choose a client brand first.",
         variant: "warning",
       });
       return;
     }
+    if (pubStatus === "published") {
+      const missingReq = getMissingEssentialRequirements(
+        repeatStructuredRequirements,
+        repeatDeadline
+      );
+      if (missingReq.length > 0) {
+        toast({
+          title: "Required client brief missing",
+          description: `Please fill: ${missingReq.join(", ")}.`,
+          variant: "warning",
+        });
+        return;
+      }
+    } else if (!repeatStructuredRequirements.mainBrief.trim()) {
+      toast({
+        title: "Missing product requirements",
+        description: "Describe what needs to be built for this draft.",
+        variant: "warning",
+      });
+      return;
+    }
+    const formattedRepeatRequirements = formatClientRequirements(repeatStructuredRequirements);
     setSubmitting(true);
     try {
       const targetClient = clients.find((c) => c.id === repeatClientId);
@@ -500,7 +544,7 @@ export function ArtDirectorProjectsClient({
           clientId: repeatClientId,
           sourceProjectId: sourceProjectId || null,
           title: repeatTitle,
-          requirements: repeatRequirements,
+          requirements: formattedRepeatRequirements,
           additionalInstructions: repeatInstructions,
           deadline: repeatDeadline || null,
           priority,
@@ -555,234 +599,67 @@ export function ArtDirectorProjectsClient({
       }
       backLabel={activeView === "projects" && selectedClient ? "Clients" : "Projects"}
     >
-      <AnimatePresence mode="wait">
+      <AnimatePresence mode="wait" initial={false}>
         {activeView === "projects" ? (
           <motion.div
             key="ad-projects"
-            layoutId="living-ad-projects"
-            transition={LIVING_SPRING}
-            className="space-y-6"
+            initial={{ opacity: 0, scale: 0.985, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.99 }}
+            transition={{ duration: 0.38, ease: EASE_CINEMATIC }}
+            className="space-y-4"
           >
-            {/* Full Hero Create Project Tile */}
-            <motion.section
-              whileHover={{ y: -2 }}
-              transition={{ duration: 0.22 }}
-              className="group relative overflow-hidden rounded-[28px] border border-[#592CE5]/30 bg-surface/92 shadow-[0_14px_38px_-14px_rgba(62,52,111,0.16)] ring-1 ring-inset ring-white/55 backdrop-blur-2xl dark:border-[#EADFFF]/15 dark:bg-[#171324]/92 dark:ring-white/8 dark:shadow-black/50"
-            >
+            {/* Premium Luxury Studio / Client Hero Header */}
+            <section className="group/hero relative flex min-h-[176px] flex-col justify-center overflow-hidden rounded-[30px] border border-[#592CE5]/22 bg-white/95 px-7 py-8 shadow-[0_22px_54px_-20px_rgba(62,52,111,0.22),0_2px_10px_-4px_rgba(62,52,111,0.08)] ring-1 ring-inset ring-white/90 backdrop-blur-2xl sm:min-h-[204px] sm:px-10 sm:py-11 dark:border-[#EADFFF]/16 dark:bg-gradient-to-br dark:from-[#1A142B]/95 dark:via-[#151024]/95 dark:to-[#120D1F]/95 dark:ring-white/10 dark:shadow-[0_24px_60px_-18px_rgba(0,0,0,0.75)]">
+              {/* Top Specular Edge + Subtle Atmospheric Glow Mesh */}
               <div
                 aria-hidden
-                className="pointer-events-none absolute inset-x-10 top-0 z-10 h-px bg-gradient-to-r from-transparent via-white/80 to-transparent dark:via-white/25"
+                className="pointer-events-none absolute inset-x-10 top-0 z-10 h-px bg-gradient-to-r from-transparent via-[#592CE5]/50 to-transparent dark:via-[#EADFFF]/45"
               />
-              {/* Atmospheric studio backdrop */}
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_0%_0%,rgba(89,44,229,0.12),transparent_48%),radial-gradient(ellipse_at_92%_100%,rgba(213,250,115,0.12),transparent_42%)] dark:bg-[radial-gradient(ellipse_at_0%_0%,rgba(124,77,255,0.24),transparent_50%),radial-gradient(ellipse_at_92%_100%,rgba(213,250,115,0.10),transparent_42%)]"
+              />
+              {/* Soft Masked Right Backdrop Artwork */}
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={selectedClient?.logoUrl || "/images/tile-projects.jpg"}
                 alt=""
                 aria-hidden
-                className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-22 transition-transform duration-500 group-hover:scale-[1.02] dark:opacity-32"
+                className="pointer-events-none absolute right-0 top-0 h-full w-1/2 object-cover opacity-[0.07] transition-transform duration-700 group-hover/hero:scale-105 dark:opacity-[0.14]"
+                style={{
+                  maskImage: "linear-gradient(to left, rgba(0,0,0,0.9), transparent 95%)",
+                  WebkitMaskImage: "linear-gradient(to left, rgba(0,0,0,0.9), transparent 95%)",
+                }}
               />
-              <div
-                aria-hidden
-                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-surface via-surface/88 to-surface/65 dark:from-[#120E1D]/95 dark:via-[#151123]/88 dark:to-[#120E1D]/60"
-              />
 
-              <div className="relative z-10 p-6 sm:p-7">
-                <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-                  <div className="flex items-start gap-4">
-                    {selectedClient?.logoUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={selectedClient.logoUrl}
-                        alt={selectedClient.businessName}
-                        className="h-14 w-14 shrink-0 rounded-2xl border border-border object-cover shadow-sm"
-                      />
-                    ) : (
-                      <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-[#592CE5]/40 bg-[#592CE5]/15 text-[#592CE5] shadow-sm backdrop-blur-md dark:text-[#EADFFF]">
-                        {selectedClient ? (
-                          <Briefcase className="h-7 w-7" />
-                        ) : (
-                          <FolderKanban className="h-7 w-7" />
-                        )}
-                      </div>
-                    )}
-                    <div className="space-y-1.5">
-                      <div className="inline-flex items-center gap-2 rounded-full border border-[#592CE5]/30 bg-[#592CE5]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#3E346F] dark:text-[#EADFFF]">
-                        {selectedClient ? (
-                          <>
-                            <span>Client Projects</span>
-                            <span>·</span>
-                            <span>{filteredProjects.length} Projects</span>
-                          </>
-                        ) : (
-                          <>
-                            <span>Clients Studio</span>
-                            <span>·</span>
-                            <span>{clients.length} Clients</span>
-                          </>
-                        )}
-                      </div>
-                      <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
-                        {selectedClient ? selectedClient.businessName : "Create Project"}
-                      </h1>
-                      <p className="max-w-xl text-xs text-muted-foreground sm:text-sm">
-                        {selectedClient
-                          ? `${selectedClient.contactPerson} · Select any project tile below to open its workspace or launch a new campaign.`
-                          : "Select a client tile below to view its projects, or create a brand-new client project brief."}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-3">
-                    {selectedClient ? (
-                      <>
-                        <Button
-                          type="button"
-                          size="lg"
-                          onClick={() => {
-                            setCreateMode("repeat");
-                            setModalOpen(true);
-                            void handleSelectRepeatClient(selectedClient.id);
-                          }}
-                          className="rounded-full px-6 shadow-md shadow-[#3E346F]/20"
-                        >
-                          <Plus className="mr-2 h-4 w-4" />
-                          New Campaign for {selectedClient.businessName}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="lg"
-                          variant="outline"
-                          onClick={() => setClientToDelete(selectedClient)}
-                          className="rounded-full px-4 hover:border-rose-400/50 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
-                          title={`Delete ${selectedClient.businessName}`}
-                        >
-                          <Trash2 className="mr-1.5 h-4 w-4" />
-                          Delete Client
-                        </Button>
-                      </>
-                    ) : (
-                      <>
-                        <Button
-                          type="button"
-                          size="lg"
-                          onClick={() => {
-                            setCreateMode("new");
-                            setModalOpen(true);
-                          }}
-                          className="rounded-full px-6 shadow-md shadow-[#3E346F]/20"
-                        >
-                          <Plus className="mr-2 h-4 w-4" />
-                          Create New Project
-                        </Button>
-                        <Button
-                          type="button"
-                          size="lg"
-                          variant="outline"
-                          onClick={() => {
-                            setCreateMode("repeat");
-                            setModalOpen(true);
-                          }}
-                          className="rounded-full bg-surface/80 px-5 backdrop-blur-md"
-                        >
-                          <History className="mr-2 h-4 w-4" />
-                          Returning Client
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </motion.section>
-
-            {/* Standalone Filter & Search Bar (separate from Hero Header) */}
-            <div className="flex flex-col gap-3 rounded-2xl border border-border/80 bg-surface/88 p-3 shadow-xs ring-1 ring-inset ring-white/40 backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between dark:bg-[#171324]/88 dark:ring-white/6">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {FILTERS.map((f) => (
-                  <button
-                    key={f.key}
-                    type="button"
-                    onClick={() => setFilter(f.key)}
-                    className={cn(
-                      "rounded-full border px-3.5 py-1.5 text-xs font-medium transition-all cursor-pointer",
-                      filter === f.key
-                        ? "border-[#3E346F] bg-gradient-to-b from-[#4B3E87] to-[#3E346F] text-white shadow-xs"
-                        : "border-border/75 bg-surface/75 text-muted-foreground hover:border-[#592CE5]/30 hover:bg-muted hover:text-foreground dark:bg-[#1F1A30]/75"
-                    )}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {selectedClient && (
-                  <button
-                    type="button"
-                    onClick={() => setSortByDeadline((v) => !v)}
-                    className={cn(
-                      "inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-all cursor-pointer",
-                      sortByDeadline
-                        ? "border-[#592CE5]/45 bg-[#EADFFF]/85 text-[#3E346F] dark:border-[#EADFFF]/30 dark:bg-[#3E346F]/65 dark:text-[#EADFFF]"
-                        : "border-border/80 bg-surface/90 text-muted-foreground hover:text-foreground"
-                    )}
-                    title="Sort projects by soonest deadline"
-                  >
-                    <CalendarClock className="h-3.5 w-3.5" />
-                    <span>{sortByDeadline ? "Deadline Priority" : "Recent First"}</span>
-                  </button>
-                )}
-                <div className="group relative w-full sm:w-64">
-                  <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground transition-colors group-focus-within:text-[#592CE5] dark:group-focus-within:text-[#EADFFF]" />
-                  <Input
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder={selectedClient ? "Search project or owner..." : "Search client or project..."}
-                    className="h-9 rounded-full bg-surface/90 pl-9"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Pattern: Clients Grid -> Click Client -> Static Business Details + Client's Projects Grid */}
-            {selectedClient && (
-              <div className="rounded-[24px] border border-border/85 bg-surface/85 p-5 shadow-sm ring-1 ring-inset ring-white/40 backdrop-blur-xl dark:bg-[#171324]/85 dark:ring-white/6">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
-                  <div className="flex items-center gap-3">
-                    {pendingClientLogoPreview || selectedClient.logoUrl ? (
-                      <div className="relative h-11 w-11 shrink-0">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
+              <div className="relative z-10 flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex min-w-0 items-center gap-5 sm:gap-6">
+                  {selectedClient ? (
+                    <label
+                      title={selectedClient.logoUrl ? "Change client photo" : "Upload client photo"}
+                      className="group/avatar relative h-18 w-18 shrink-0 cursor-pointer rounded-[22px] p-[2.5px] bg-gradient-to-br from-[#592CE5]/45 via-white/80 to-[#D5FA73]/55 shadow-md shadow-[#592CE5]/15 sm:h-20 sm:w-20 dark:from-[#EADFFF]/40 dark:via-[#261E46] dark:to-[#D5FA73]/40"
+                    >
+                      {pendingClientLogoPreview || selectedClient.logoUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
                         <img
                           src={pendingClientLogoPreview || selectedClient.logoUrl || ""}
                           alt={selectedClient.businessName}
-                          className="h-11 w-11 rounded-2xl border border-border object-cover shadow-2xs"
+                          className="h-full w-full rounded-[19px] bg-white object-cover transition-opacity group-hover/avatar:opacity-80 dark:bg-[#1A142B]"
                         />
-                        {pendingClientLogoPreview && (
-                          <div className="absolute inset-0 flex items-center justify-center rounded-2xl bg-black/45">
-                            <Loader2 className="h-4 w-4 animate-spin text-white" />
-                          </div>
+                      ) : (
+                        <Avatar
+                          name={selectedClient.businessName}
+                          size="lg"
+                          className="h-full w-full rounded-[19px]"
+                        />
+                      )}
+                      <span className="pointer-events-none absolute inset-[2.5px] flex items-center justify-center rounded-[19px] bg-black/50 opacity-0 backdrop-blur-[1px] transition-opacity group-hover/avatar:opacity-100">
+                        {pendingClientLogoPreview || uploading ? (
+                          <Loader2 className="h-5 w-5 animate-spin text-white" />
+                        ) : (
+                          <Upload className="h-5 w-5 text-white" />
                         )}
-                      </div>
-                    ) : (
-                      <Avatar name={selectedClient.businessName} size="md" />
-                    )}
-                    <div>
-                      <h2 className="font-heading text-sm font-bold text-foreground">
-                        Static Business Details — {selectedClient.businessName}
-                      </h2>
-                      <p className="text-[11px] text-muted-foreground">
-                        Stored once per client and attached automatically whenever a new campaign is published.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-surface/90 px-3 text-xs font-medium text-foreground shadow-2xs transition-colors hover:border-[#592CE5]/40 hover:bg-muted">
-                      <Upload className="h-3.5 w-3.5 text-[#592CE5] dark:text-[#EADFFF]" />
-                      <span>
-                        {uploading
-                          ? "Uploading..."
-                          : selectedClient.logoUrl
-                          ? "Change Profile Picture"
-                          : "Upload Profile Picture"}
                       </span>
                       <input
                         type="file"
@@ -796,171 +673,315 @@ export function ArtDirectorProjectsClient({
                         }}
                       />
                     </label>
-                    {selectedClient.logoUrl && (
+                  ) : (
+                    <div className="flex h-18 w-18 shrink-0 items-center justify-center rounded-[22px] border border-[#592CE5]/30 bg-gradient-to-br from-[#592CE5]/18 via-[#592CE5]/8 to-transparent text-[#592CE5] shadow-inner sm:h-20 sm:w-20 dark:border-[#EADFFF]/20 dark:text-[#EADFFF]">
+                      <FolderKanban className="h-8 w-8 sm:h-9 sm:w-9" />
+                    </div>
+                  )}
+
+                  <div className="min-w-0 space-y-2">
+                    {/* Studio Eyebrow + Count Pill */}
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.18em] text-[#592CE5] dark:text-[#D5FA73]">
+                        <span className="h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.75)] dark:bg-[#D5FA73]" />
+                        {selectedClient ? "Client Portfolio" : "Agency Workspace"}
+                      </span>
+                      <span className="rounded-full border border-[#592CE5]/20 bg-[#592CE5]/8 px-3 py-0.5 text-[11px] font-semibold text-[#3E346F] dark:border-white/12 dark:bg-white/8 dark:text-[#EADFFF]">
+                        {selectedClient
+                          ? `${filteredProjects.length} ${filteredProjects.length === 1 ? "Project" : "Projects"}`
+                          : `${clients.length} ${clients.length === 1 ? "Client" : "Clients"}`}
+                      </span>
+                    </div>
+
+                    <h1 className="truncate font-heading text-3xl font-extrabold tracking-tight text-foreground sm:text-4xl lg:text-[42px] lg:leading-[1.1]">
+                      {selectedClient ? selectedClient.businessName : "Clients & Projects"}
+                    </h1>
+
+                    {selectedClient ? (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-muted-foreground">
+                        <span className="font-medium text-foreground/85">{selectedClient.contactPerson}</span>
+                        <span className="h-1 w-1 rounded-full bg-border" />
+                        <span className="truncate">{selectedClient.email}</span>
+                        {selectedClient.phone && (
+                          <>
+                            <span className="h-1 w-1 rounded-full bg-border" />
+                            <span>{selectedClient.phone}</span>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setClientDetailsOpen((v) => !v)}
+                          className={cn(
+                            "ml-0.5 inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-0.5 text-[11px] font-semibold transition-all",
+                            clientDetailsOpen
+                              ? "border-[#592CE5]/45 bg-[#592CE5]/12 text-[#592CE5] dark:border-[#EADFFF]/30 dark:text-[#EADFFF]"
+                              : "border-border/80 bg-surface/80 text-foreground/80 hover:border-[#592CE5]/35 hover:text-foreground dark:bg-white/6"
+                          )}
+                        >
+                          <Briefcase className="h-3 w-3" />
+                          <span>{clientDetailsOpen ? "Hide info" : "Client Info"}</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="text-sm leading-relaxed text-muted-foreground">
+                        Select any client card to open projects, or launch a fresh campaign brief.
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 flex-wrap items-center gap-3">
+                  {selectedClient ? (
+                    <>
                       <button
                         type="button"
-                        disabled={uploading}
-                        onClick={() => void updateClientProfilePicture(selectedClient.id, null)}
-                        className="inline-flex h-8 items-center rounded-full border border-border/80 px-2.5 text-[11px] font-medium text-rose-600 transition-colors hover:border-rose-400/50 hover:bg-rose-500/10 dark:text-rose-400 cursor-pointer"
+                        onClick={() => {
+                          setCreateMode("repeat");
+                          setModalOpen(true);
+                          void handleSelectRepeatClient(selectedClient.id);
+                        }}
+                        className="inline-flex h-12 cursor-pointer items-center gap-2 rounded-full bg-gradient-to-b from-[#6E44F7] via-[#592CE5] to-[#4620B8] px-6 text-sm font-semibold text-white shadow-[0_12px_28px_-8px_rgba(89,44,229,0.65),inset_0_1px_0_rgba(255,255,255,0.28)] transition-all hover:-translate-y-0.5 hover:brightness-110 active:translate-y-0"
                       >
-                        Remove
+                        <Plus className="h-4 w-4" />
+                        <span>New Campaign</span>
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setClientToDelete(selectedClient)}
+                        title={`Delete ${selectedClient.businessName}`}
+                        aria-label={`Delete ${selectedClient.businessName}`}
+                        className="flex h-12 w-12 cursor-pointer items-center justify-center rounded-full border border-border/80 bg-surface/80 text-muted-foreground shadow-2xs backdrop-blur-md transition-all hover:border-rose-400/55 hover:bg-rose-500/12 hover:text-rose-600 dark:bg-white/6 dark:hover:text-rose-400"
+                      >
+                        <Trash2 className="h-4.5 w-4.5" />
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreateMode("new");
+                          setModalOpen(true);
+                        }}
+                        className="inline-flex h-12 cursor-pointer items-center gap-2 rounded-full bg-gradient-to-b from-[#6E44F7] via-[#592CE5] to-[#4620B8] px-6 text-sm font-semibold text-white shadow-[0_12px_28px_-8px_rgba(89,44,229,0.65),inset_0_1px_0_rgba(255,255,255,0.28)] transition-all hover:-translate-y-0.5 hover:brightness-110 active:translate-y-0"
+                      >
+                        <Plus className="h-4 w-4" />
+                        <span>New Project</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreateMode("repeat");
+                          setModalOpen(true);
+                        }}
+                        className="inline-flex h-12 cursor-pointer items-center gap-2 rounded-full border border-border/80 bg-surface/85 px-5 text-sm font-semibold text-foreground shadow-2xs backdrop-blur-md transition-all hover:border-[#592CE5]/40 hover:bg-muted dark:bg-white/8"
+                      >
+                        <History className="h-4 w-4 text-[#592CE5] dark:text-[#D5FA73]" />
+                        <span>Returning</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Optional Collapsible Client Details (kept hidden by default to eliminate clutter) */}
+              <AnimatePresence>
+                {selectedClient && clientDetailsOpen && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: "auto", opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.18 }}
+                    className="overflow-hidden"
+                  >
+                    <div className="mt-3.5 space-y-2.5 border-t border-border/60 pt-3.5 text-xs">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                        <div className="rounded-xl bg-muted/35 px-3 py-2">
+                          <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Contact</span>
+                          <p className="mt-0.5 font-semibold text-foreground truncate">{selectedClient.contactPerson}</p>
+                        </div>
+                        <div className="rounded-xl bg-muted/35 px-3 py-2">
+                          <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Email</span>
+                          <p className="mt-0.5 font-semibold text-foreground truncate">{selectedClient.email}</p>
+                        </div>
+                        <div className="rounded-xl bg-muted/35 px-3 py-2">
+                          <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Phone</span>
+                          <p className="mt-0.5 font-semibold text-foreground truncate">{selectedClient.phone || "—"}</p>
+                        </div>
+                        <div className="rounded-xl bg-muted/35 px-3 py-2">
+                          <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Address</span>
+                          <p className="mt-0.5 font-semibold text-foreground truncate">{selectedClient.address || "—"}</p>
+                        </div>
+                        <div className="rounded-xl bg-muted/35 px-3 py-2">
+                          <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Website &amp; Assets</span>
+                          <p className="mt-0.5 font-semibold text-foreground truncate">
+                            {selectedClient.website ? selectedClient.website : `${selectedClient.brandAssets.length} Brand Assets`}
+                          </p>
+                        </div>
+                      </div>
+                      {selectedClient.logoUrl && (
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            disabled={uploading}
+                            onClick={() => void updateClientProfilePicture(selectedClient.id, null)}
+                            className="cursor-pointer text-[11px] font-medium text-rose-500 hover:underline"
+                          >
+                            Remove client photo
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </section>
+
+            {/* Ultra-Clean Borderless Filter & Search Toolbar */}
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-1">
+                {FILTERS.map((f) => (
+                  <button
+                    key={f.key}
+                    type="button"
+                    onClick={() => setFilter(f.key)}
+                    className={cn(
+                      "rounded-full px-3 py-1 text-xs font-medium transition-all cursor-pointer",
+                      filter === f.key
+                        ? "bg-[#3E346F] text-white shadow-2xs dark:bg-[#592CE5]"
+                        : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
                     )}
-                    <Badge variant="neutral">Static Client Profile</Badge>
-                  </div>
-                </div>
-                <div className="mt-3.5 grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2 lg:grid-cols-5">
-                  <div className="rounded-xl border border-border/60 bg-muted/30 px-3 py-2">
-                    <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Contact Person</span>
-                    <p className="mt-0.5 font-semibold text-foreground truncate">{selectedClient.contactPerson}</p>
-                  </div>
-                  <div className="rounded-xl border border-border/60 bg-muted/30 px-3 py-2">
-                    <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Email</span>
-                    <p className="mt-0.5 font-semibold text-foreground truncate">{selectedClient.email}</p>
-                  </div>
-                  <div className="rounded-xl border border-border/60 bg-muted/30 px-3 py-2">
-                    <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Phone</span>
-                    <p className="mt-0.5 font-semibold text-foreground truncate">{selectedClient.phone || "—"}</p>
-                  </div>
-                  <div className="rounded-xl border border-border/60 bg-muted/30 px-3 py-2">
-                    <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Address</span>
-                    <p className="mt-0.5 font-semibold text-foreground truncate">{selectedClient.address || "—"}</p>
-                  </div>
-                  <div className="rounded-xl border border-border/60 bg-muted/30 px-3 py-2">
-                    <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Website &amp; Assets</span>
-                    <p className="mt-0.5 font-semibold text-foreground truncate">
-                      {selectedClient.website ? selectedClient.website : `${selectedClient.brandAssets.length} Brand Assets`}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {!selectedClient ? (
-              filteredClients.length === 0 ? (
-                <div className="rounded-3xl border border-dashed border-border bg-surface/50 p-10 text-center">
-                  <p className="font-heading text-base font-semibold text-foreground">
-                    No clients match this filter
-                  </p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Use Create New Project above or adjust your filter selection.
-                  </p>
-                </div>
-              ) : (
-                <motion.div
-                  key="ad-clients-grid"
-                  variants={TILE_STAGGER_CONTAINER}
-                  initial="hidden"
-                  animate="show"
-                  className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
-                >
-                  {filteredClients.map((c) => {
-                    const clientProjs = projects.filter((p) => p.clientId === c.id);
-                    const completedCount = clientProjs.filter((p) => p.status === "completed").length;
-                    const hasRevision = clientProjs.some((p) => p.status === "revision_required");
-                    const isDraft = c.publicationStatus === "draft";
-                    const accent =
-                      clientProjs.length > 0 && completedCount === clientProjs.length
-                        ? "lime"
-                        : hasRevision
-                        ? "amber"
-                        : isDraft
-                        ? "neutral"
-                        : "indigo";
-
-                    const clientDeptKeys = clientProjs.flatMap((p) =>
-                      p.departments.map((d) => d.departmentKey)
-                    );
-
-                    return (
-                      <motion.div key={c.id} variants={TILE_STAGGER_ITEM}>
-                        <VerticalTile
-                          layoutId={`client-tile-${c.id}`}
-                          onClick={() => selectClientTab(c.id)}
-                          accent={accent}
-                          backgroundImage={c.logoUrl || "/images/tile-brand.jpg"}
-                          ariaLabel={`Open ${c.businessName} projects`}
-                          topLeft={
-                            <TileDeleteButton
-                              ariaLabel={`Delete ${c.businessName} client`}
-                              onClick={() => setClientToDelete(c)}
-                            />
-                          }
-                          topRight={
-                            <Badge variant={accent === "lime" ? "lime" : accent === "amber" ? "amber" : "indigo"} className="backdrop-blur-md">
-                              {clientProjs.length} {clientProjs.length === 1 ? "Project" : "Projects"}
-                            </Badge>
-                          }
-                          visual={
-                            c.logoUrl ? (
-                              <div className="h-full w-full" aria-hidden />
-                            ) : (
-                              <Avatar
-                                name={c.businessName}
-                                size="lg"
-                                className="h-16 w-16 shadow-md transition-transform duration-300 group-hover:scale-105"
-                              />
-                            )
-                          }
-                          footer={
-                            <div className="space-y-1.5">
-                              {clientDeptKeys.length > 0 && (
-                                <PreferredTrackBadges departmentKeys={clientDeptKeys} />
-                              )}
-                              <div className="flex items-baseline justify-between gap-2">
-                                <h3 className="font-heading text-base font-bold tracking-tight text-foreground line-clamp-1">
-                                  {c.businessName}
-                                </h3>
-                                <span className="shrink-0 text-[11px] font-medium text-muted-foreground">
-                                  {isDraft ? "Draft" : `${completedCount}/${clientProjs.length}`}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                                <span className="truncate">{c.contactPerson}</span>
-                                <ArrowRight className="h-3.5 w-3.5 shrink-0 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-foreground" />
-                              </div>
-                            </div>
-                          }
-                        />
-                      </motion.div>
-                    );
-                  })}
-                </motion.div>
-              )
-            ) : filteredProjects.length === 0 ? (
-              <div className="rounded-3xl border border-dashed border-border bg-surface/50 p-10 text-center">
-                <p className="font-heading text-base font-semibold text-foreground">
-                  No projects under {selectedClient.businessName} match this filter
-                </p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Adjust the status filter or launch a new campaign for this client above.
-                </p>
-              </div>
-            ) : (
-              <motion.div
-                key={`client-projects-${selectedClient.id}`}
-                layoutId={`client-tile-${selectedClient.id}`}
-                variants={TILE_STAGGER_CONTAINER}
-                initial="hidden"
-                animate="show"
-                className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
-              >
-                {filteredProjects.map((project) => (
-                  <ProjectTileCard
-                    key={project.id}
-                    project={project}
-                    currentUserId={currentUser.id}
-                    onDelete={setProjectToDelete}
-                  />
+                  >
+                    {f.label}
+                  </button>
                 ))}
-              </motion.div>
-            )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedClient && (
+                  <button
+                    type="button"
+                    onClick={() => setSortByDeadline((v) => !v)}
+                    className={cn(
+                      "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium whitespace-nowrap transition-all cursor-pointer",
+                      sortByDeadline
+                        ? "border-[#592CE5]/35 bg-[#EADFFF]/75 text-[#3E346F] dark:border-[#EADFFF]/25 dark:bg-[#3E346F]/60 dark:text-[#EADFFF]"
+                        : "border-border/75 bg-surface/80 text-muted-foreground hover:text-foreground"
+                    )}
+                    title="Sort projects by soonest deadline"
+                  >
+                    <CalendarClock className="h-3 w-3" />
+                    <span>{sortByDeadline ? "Deadline Priority" : "Recent First"}</span>
+                  </button>
+                )}
+                <div className="group relative w-full sm:w-56">
+                  <Search className="pointer-events-none absolute left-3 top-2 h-3.5 w-3.5 text-muted-foreground transition-colors group-focus-within:text-[#592CE5] dark:group-focus-within:text-[#EADFFF]" />
+                  <Input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder={selectedClient ? "Search project..." : "Search client..."}
+                    className="h-8 rounded-full border-border/75 bg-surface/85 pl-8 text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="relative overflow-x-clip">
+              <AnimatePresence mode="popLayout" initial={false}>
+                {!selectedClient ? (
+                  <motion.div
+                    key="ad-clients-view"
+                    initial={{ opacity: 0, x: -46 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -46 }}
+                    transition={{ duration: 0.36, ease: EASE_CINEMATIC }}
+                  >
+                    {filteredClients.length === 0 ? (
+                      <div className="rounded-3xl border border-dashed border-border bg-surface/50 p-10 text-center">
+                        <p className="font-heading text-base font-semibold text-foreground">
+                          No clients match this filter
+                        </p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          Use Create New Project above or adjust your filter selection.
+                        </p>
+                      </div>
+                    ) : (
+                      <motion.div
+                        key="ad-clients-grid"
+                        variants={TILE_STAGGER_CONTAINER}
+                        initial="hidden"
+                        animate="show"
+                        className="grid grid-cols-2 gap-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5"
+                      >
+                        {filteredClients.map((c, idx) => {
+                          const clientProjs = projects.filter((p) => p.clientId === c.id);
+                          const completedCount = clientProjs.filter((p) => p.status === "completed").length;
+                          const hasRevision = clientProjs.some((p) => p.status === "revision_required");
+
+                          return (
+                            <motion.div key={c.id} variants={TILE_STAGGER_ITEM}>
+                              <ClientFolderTile
+                                client={c}
+                                projectCount={clientProjs.length}
+                                completedCount={completedCount}
+                                hasRevision={hasRevision}
+                                index={idx}
+                                onSelect={() => selectClientTab(c.id)}
+                                onDelete={() => setClientToDelete(c)}
+                              />
+                            </motion.div>
+                          );
+                        })}
+                      </motion.div>
+                    )}
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key={`ad-client-view-${selectedClient.id}`}
+                    initial={{ opacity: 0, x: 46 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: 46 }}
+                    transition={{ duration: 0.36, ease: EASE_CINEMATIC }}
+                  >
+                    {filteredProjects.length === 0 ? (
+                      <div className="rounded-3xl border border-dashed border-border bg-surface/50 p-10 text-center">
+                        <p className="font-heading text-base font-semibold text-foreground">
+                          No projects under {selectedClient.businessName} match this filter
+                        </p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          Adjust the status filter or launch a new campaign for this client above.
+                        </p>
+                      </div>
+                    ) : (
+                      <motion.div
+                        key={`client-projects-${selectedClient.id}`}
+                        variants={TILE_STAGGER_CONTAINER}
+                        initial="hidden"
+                        animate="show"
+                        className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
+                      >
+                        {filteredProjects.map((project) => (
+                          <ProjectTileCard
+                            key={project.id}
+                            project={project}
+                            currentUserId={currentUser.id}
+                            onDelete={setProjectToDelete}
+                          />
+                        ))}
+                      </motion.div>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
           </motion.div>
         ) : (
           <motion.div
             key="ad-users"
-            layoutId="living-ad-users"
-            transition={LIVING_SPRING}
+            initial={{ opacity: 0, scale: 0.985, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.99 }}
+            transition={{ duration: 0.4, ease: EASE_CINEMATIC }}
           >
             <RoleAssignmentGallery
               currentUser={currentUser}
@@ -1222,59 +1243,28 @@ export function ArtDirectorProjectsClient({
                   </div>
                 </div>
 
-                {/* Right Column: Product Requirements */}
+                {/* Right Column: Client & Product Requirements */}
                 <div className="space-y-3.5 rounded-2xl border border-border bg-muted/20 p-4">
                   <div className="border-b border-border/60 pb-2">
                     <h3 className="font-heading text-sm font-semibold text-foreground">
-                      Product Requirements
+                      Client Requirements
                     </h3>
                     <p className="text-[11px] text-muted-foreground">
-                      Deliverables brief, priority, and references
+                      Essential brief details are marked with *; extra creative notes are optional
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1 block font-medium">Priority</label>
-                      <Select
-                        value={priority}
-                        onChange={(e) => setPriority(e.target.value as ProjectPriority)}
-                      >
-                        <option value="low">Low</option>
-                        <option value="medium">Medium</option>
-                        <option value="high">High</option>
-                        <option value="urgent">Urgent</option>
-                      </Select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block font-medium">Deadline</label>
-                      <Input
-                        type="date"
-                        value={deadline}
-                        onChange={(e) => setDeadline(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block font-medium">Product Requirements *</label>
-                    <Textarea
-                      rows={3}
-                      value={requirements}
-                      onChange={(e) => setRequirements(e.target.value)}
-                      placeholder="Describe required creatives, pages, campaigns, deliverables, and timeline expectations..."
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block font-medium">Additional Instructions</label>
-                    <Textarea
-                      rows={2}
-                      value={additionalInstructions}
-                      onChange={(e) => setAdditionalInstructions(e.target.value)}
-                      placeholder="Brand tone, visual references, compliance constraints..."
-                    />
-                  </div>
+                  <ClientRequirementsFormFields
+                    value={structuredRequirements}
+                    onChange={setStructuredRequirements}
+                    priority={priority}
+                    onPriorityChange={setPriority}
+                    deadline={deadline}
+                    onDeadlineChange={setDeadline}
+                    additionalInstructions={additionalInstructions}
+                    onAdditionalInstructionsChange={setAdditionalInstructions}
+                    mainLabel="What to Build (Deliverables Brief) *"
+                  />
 
                   <PreferredTrackPicker
                     selected={preferredDepartments}
@@ -1433,57 +1423,25 @@ export function ArtDirectorProjectsClient({
                   })()}
 
                   <div>
-                    <label className="mb-1 block font-medium">
-                      What to Build (Product Requirements) *
-                    </label>
-                    <Textarea
-                      rows={4}
-                      value={repeatRequirements}
-                      onChange={(e) => setRepeatRequirements(e.target.value)}
-                      placeholder="Describe the new deliverables, creatives, landing pages, or marketing goals for this campaign..."
+                    <label className="mb-1 block font-medium">Campaign Title (Optional)</label>
+                    <Input
+                      value={repeatTitle}
+                      onChange={(e) => setRepeatTitle(e.target.value)}
+                      placeholder="e.g. Launch Reels Campaign"
                     />
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <div>
-                      <label className="mb-1 block font-medium">Campaign Title</label>
-                      <Input
-                        value={repeatTitle}
-                        onChange={(e) => setRepeatTitle(e.target.value)}
-                        placeholder="e.g. Launch Reels Campaign"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block font-medium">Priority</label>
-                      <Select
-                        value={priority}
-                        onChange={(e) => setPriority(e.target.value as ProjectPriority)}
-                      >
-                        <option value="low">Low</option>
-                        <option value="medium">Medium</option>
-                        <option value="high">High</option>
-                        <option value="urgent">Urgent</option>
-                      </Select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block font-medium">Deadline</label>
-                      <Input
-                        type="date"
-                        value={repeatDeadline}
-                        onChange={(e) => setRepeatDeadline(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block font-medium">Additional Instructions</label>
-                    <Textarea
-                      rows={2}
-                      value={repeatInstructions}
-                      onChange={(e) => setRepeatInstructions(e.target.value)}
-                      placeholder="Visual tone, format specifications, or campaign notes..."
-                    />
-                  </div>
+                  <ClientRequirementsFormFields
+                    value={repeatStructuredRequirements}
+                    onChange={setRepeatStructuredRequirements}
+                    priority={priority}
+                    onPriorityChange={setPriority}
+                    deadline={repeatDeadline}
+                    onDeadlineChange={setRepeatDeadline}
+                    additionalInstructions={repeatInstructions}
+                    onAdditionalInstructionsChange={setRepeatInstructions}
+                    mainLabel="What to Build (Deliverables Brief) *"
+                  />
 
                   <PreferredTrackPicker
                     selected={preferredDepartments}

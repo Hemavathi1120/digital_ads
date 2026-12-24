@@ -11,13 +11,39 @@ export const DialogClose = DialogPrimitive.Close;
 
 export function DialogContent({
   className,
+  overlayClassName,
   children,
+  onPointerDownOutside,
+  onInteractOutside,
+  onFocusOutside,
   ...props
-}: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>) {
+}: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
+  overlayClassName?: string;
+}) {
+  const isProjectChatTarget = (target: EventTarget | null) =>
+    target instanceof HTMLElement && Boolean(target.closest("[data-project-chat='true']"));
+
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[#0D0A16]/70 backdrop-blur-md data-[state=open]:animate-in data-[state=closed]:animate-out" />
+      <DialogPrimitive.Overlay
+        className={cn(
+          "fixed inset-0 z-50 bg-[#0D0A16]/70 backdrop-blur-md data-[state=open]:animate-in data-[state=closed]:animate-out",
+          overlayClassName
+        )}
+      />
       <DialogPrimitive.Content
+        onPointerDownOutside={(e) => {
+          if (isProjectChatTarget(e.target)) e.preventDefault();
+          onPointerDownOutside?.(e);
+        }}
+        onInteractOutside={(e) => {
+          if (isProjectChatTarget(e.target)) e.preventDefault();
+          onInteractOutside?.(e);
+        }}
+        onFocusOutside={(e) => {
+          if (isProjectChatTarget(e.target)) e.preventDefault();
+          onFocusOutside?.(e);
+        }}
         className={cn(
           "fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-[95vw] max-w-xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[28px] border border-border/90 bg-surface/95 p-6 shadow-2xl shadow-[#3E346F]/15 backdrop-blur-2xl ring-1 ring-inset ring-white/30 focus:outline-none dark:bg-[#171324]/95 dark:shadow-black/60 dark:ring-white/10",
           className

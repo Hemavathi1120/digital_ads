@@ -2,6 +2,7 @@ import { verifyClientReviewToken } from "@/lib/auth/crypto";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { getPreviewDb, emitPreviewChange, persistPreviewDb } from "@/lib/data/preview-store";
+import { emitLiveChange } from "@/lib/realtime/live-bus";
 import {
   ClientReviewBundle,
   ClientReviewDeliverable,
@@ -322,6 +323,16 @@ export async function submitClientReviewDecision(
       d.updatedAt = ts;
     }
 
+    for (const wi of db.workItems) {
+      if (wi.projectId === projectId) {
+        wi.status = input.decision === "approved" ? "completed" : "revision_required";
+        wi.progress = input.decision === "approved" ? 100 : 65;
+        wi.blockingReason = input.decision === "revision_required" ? notes : null;
+        wi.lastActivityAt = ts;
+        wi.updatedAt = ts;
+      }
+    }
+
     proj.status = nextProjectStatus;
     proj.progress = input.decision === "approved" ? 100 : 60;
     proj.blockingReason = input.decision === "revision_required" ? notes : null;
@@ -411,6 +422,17 @@ export async function submitClientReviewDecision(
   }
 
   await supabase
+    .from("work_items")
+    .update({
+      status: input.decision === "approved" ? "completed" : "revision_required",
+      progress: input.decision === "approved" ? 100 : 65,
+      blocking_reason: input.decision === "revision_required" ? notes : null,
+      last_activity_at: ts,
+      updated_at: ts,
+    })
+    .eq("project_id", projectId);
+
+  await supabase
     .from("projects")
     .update({
       status: nextProjectStatus,
@@ -476,7 +498,7 @@ export async function submitClientReviewDecision(
             : `Client Requested Changes: ${clientName}`,
         message:
           input.decision === "approved"
-            ? `${clientName} approved "${String(proj.title)}" deliverables.`
+            ? `${clientName} approved "${String(proj.title)}" deliverables — project marked completed.`
             : `${clientName} requested changes on "${String(proj.title)}": ${notes}`,
         type: input.decision === "approved" ? "approval" : "revision",
         link: `/projects/${projectId}`,
@@ -484,5 +506,6 @@ export async function submitClientReviewDecision(
     );
   }
 
+  emitLiveChange("client_review_submitted", projectId);
   return { ok: true, status: nextProjectStatus };
 }

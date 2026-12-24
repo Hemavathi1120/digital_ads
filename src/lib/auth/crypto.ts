@@ -84,3 +84,113 @@ export function getClientApprovalPath(projectId: string): string {
   return `/client-review/${signClientReviewToken(projectId)}`;
 }
 
+export interface CanvasInviteTokenPayload {
+  projectId: string;
+  inviteId: string;
+  email: string;
+}
+
+export function signCanvasInviteToken(payload: CanvasInviteTokenPayload): string {
+  const encoded = Buffer.from(
+    JSON.stringify({
+      k: "ci",
+      p: payload.projectId,
+      i: payload.inviteId,
+      e: payload.email.trim().toLowerCase(),
+    }),
+    "utf8"
+  ).toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", getSecret())
+    .update(`ci:${encoded}`)
+    .digest("base64url");
+  return `${encoded}.${sig}`;
+}
+
+export function verifyCanvasInviteToken(
+  token: string | undefined | null
+): CanvasInviteTokenPayload | null {
+  if (!token) return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  const expected = crypto
+    .createHmac("sha256", getSecret())
+    .update(`ci:${encoded}`)
+    .digest("base64url");
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expected);
+  if (
+    sigBuf.length !== expectedBuf.length ||
+    !crypto.timingSafeEqual(sigBuf, expectedBuf)
+  ) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(encoded, "base64url").toString("utf8")
+    ) as { k?: string; p?: string; i?: string; e?: string };
+    if (parsed.k !== "ci" || !parsed.p || !parsed.i || !parsed.e) return null;
+    return {
+      projectId: parsed.p,
+      inviteId: parsed.i,
+      email: parsed.e.trim().toLowerCase(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function signCanvasGuestSession(payload: CanvasInviteTokenPayload): string {
+  const encoded = Buffer.from(
+    JSON.stringify({
+      k: "cg",
+      p: payload.projectId,
+      i: payload.inviteId,
+      e: payload.email.trim().toLowerCase(),
+      exp: Date.now() + 1000 * 60 * 60 * 24 * 14,
+    }),
+    "utf8"
+  ).toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", getSecret())
+    .update(`cg:${encoded}`)
+    .digest("base64url");
+  return `${encoded}.${sig}`;
+}
+
+export function verifyCanvasGuestSession(
+  cookieVal: string | undefined | null,
+  expectedInvite: CanvasInviteTokenPayload
+): boolean {
+  if (!cookieVal) return false;
+  const parts = cookieVal.split(".");
+  if (parts.length !== 2) return false;
+  const [encoded, sig] = parts;
+  const expected = crypto
+    .createHmac("sha256", getSecret())
+    .update(`cg:${encoded}`)
+    .digest("base64url");
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expected);
+  if (
+    sigBuf.length !== expectedBuf.length ||
+    !crypto.timingSafeEqual(sigBuf, expectedBuf)
+  ) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(encoded, "base64url").toString("utf8")
+    ) as { k?: string; p?: string; i?: string; e?: string; exp?: number };
+    if (parsed.k !== "cg" || !parsed.exp || Date.now() > parsed.exp) return false;
+    return (
+      parsed.p === expectedInvite.projectId &&
+      parsed.i === expectedInvite.inviteId &&
+      (parsed.e || "").toLowerCase() === expectedInvite.email.toLowerCase()
+    );
+  } catch {
+    return false;
+  }
+}
+

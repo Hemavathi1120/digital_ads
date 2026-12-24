@@ -11,6 +11,7 @@ export async function POST(request: Request) {
     const body = (await request.json()) as {
       email: string;
       fullName: string;
+      avatarUrl?: string | null;
       roleKey: RoleKey;
       departmentKey?: DepartmentKey | null;
       departmentKeys?: DepartmentKey[];
@@ -29,6 +30,7 @@ export async function POST(request: Request) {
     const result = await smeInviteUser(auth.user, {
       email: body.email,
       fullName: body.fullName,
+      avatarUrl: body.avatarUrl ?? null,
       roleKey: body.roleKey,
       departmentKey: body.departmentKey ?? null,
       departmentKeys: body.departmentKeys ?? [],
@@ -53,6 +55,7 @@ export async function PATCH(request: Request) {
   try {
     const body = (await request.json()) as {
       userId: string;
+      avatarUrl?: string | null;
       roleKey?: RoleKey;
       departmentKey?: DepartmentKey | null;
       departmentKeys?: DepartmentKey[];
